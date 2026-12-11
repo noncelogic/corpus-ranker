@@ -29,7 +29,7 @@ import { join, resolve } from "node:path";
 import { score as scoreHandler } from "../../src/api/score.ts";
 import { loadContracts, openapiUri } from "../../src/contracts/index.ts";
 import type { Queryable } from "../../src/db/client.ts";
-import { runCorpusImport } from "../../src/import/corpus-import-job.ts";
+import { runCorpusImport, WEEKLY_FILES } from "../../src/import/corpus-import-job.ts";
 import { paperRubricV1 } from "../../src/import/paper-rubric.ts";
 import { renderOptInJob } from "../../deploy/opt-in-job.ts";
 import { deployDir, parseYamlDocs, renderObjects, repoRoot, type K8sObject } from "./render.ts";
@@ -37,7 +37,10 @@ import { deployDir, parseYamlDocs, renderObjects, repoRoot, type K8sObject } fro
 const NAMESPACE = "corpus-ranker";
 const JOB = "ranker-corpus-import";
 const PVC = "juno-papers-export";
-const WEEKS = ["W41", "W42", "W43", "W44", "W45", "W46", "W47"].map((w) => `papers-2026-${w}.jsonl`);
+// The staged weekly files, kept in lockstep with the importer's own list (now
+// W41–W50): this test stages a synthetic export covering every week the
+// importer reads so the default-files path is exercised end to end.
+const WEEKS = WEEKLY_FILES;
 const CORPUS = /^\/v1\/corpora\/(cr_corpus_[A-Za-z0-9]+)\/originals$/;
 
 interface Container {

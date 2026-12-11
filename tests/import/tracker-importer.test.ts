@@ -131,9 +131,88 @@ test("program URLs are normalised before dedup", () => {
   assert.equal(normalizeProgramUrl("mailto:grants@example.org"), undefined);
 });
 
-test("a tracker export without the program URL column is rejected whole", () => {
+test("a tracker export with neither a Program URL nor an Apply link column is rejected whole", () => {
   const store = new CorpusStore();
   const report = importTrackerCsv("Program,Status\nA,Open\n", store, options);
-  assert.deepEqual(report.errors, [{ line: 1, message: "header has no Program URL column" }]);
+  assert.deepEqual(report.errors, [{ line: 1, message: "header has no Program URL or Apply link column" }]);
   assert.equal(store.items().length, 0);
+});
+
+// Juno's live grants tracker carries no `Program URL` column; the dedup URL is
+// its `Apply link`, and its header set is Program / What it offers / Eligibility
+// / Needs shipped product? / Deadline / Status / Next action / Apply link /
+// Last updated / Notes. The columns the importer has no alias for (Funder,
+// Amount, Source, Added By, Added At) are simply absent, so they stay null; the
+// rows still import, dedup on the Apply link URL, and every header cell lands in
+// raw_metadata. Rows whose Apply link is prose, not an http(s) URL, are
+// reported and skipped without failing the file.
+const liveFixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "grants-tracker-live.csv"));
+const liveText = liveFixture.toString("utf8");
+const livePhysical = liveText.split("\n");
+const liveRows = {
+  grant: livePhysical[1]!,
+  fellowship: livePhysical[2]!,
+  grant2027: livePhysical[5]!,
+};
+const liveOptions = { ...options, source: "grants-tracker.csv" };
+
+test("the live tracker's Apply link is accepted as the program URL alias", () => {
+  const store = new CorpusStore();
+  const report = importTrackerCsv(liveFixture, store, liveOptions);
+
+  for (const o of store.originals()) assert.deepEqual(contracts.registry.validate(o, schemaUri("original.schema.json")), [], o.id);
+  for (const i of store.items()) assert.deepEqual(contracts.registry.validate(i, schemaUri("item.schema.json")), [], i.id);
+
+  // Two distinct programs import; the second grant row dedups onto the first.
+  const grant = store.itemByUrl("https://grants.example.org/open-research", FUNDING_CORPUS_ID)!;
+  assert.equal(grant.title, "Example Open Research Grant");
+  assert.equal(store.original(grant.original_ids[0]!)!.content_hash, sha256(liveRows.grant));
+  // The URL came from Apply link; the columns the live tracker omits stay null.
+  assert.deepEqual(grant.canonical_fields, {
+    program_url: "https://grants.example.org/open-research",
+    funder: null,
+    status: "Researching",
+    deadline: "2026-12-15",
+    amount: null,
+    provenance: { source: null, added_by: null, added_at: null },
+  });
+  // Every header cell, including the live-only columns, is preserved verbatim.
+  const grantOrig = store.original(grant.original_ids[0]!)!;
+  assert.equal(grantOrig.raw_metadata["Apply link"], "https://grants.example.org/open-research");
+  assert.equal(grantOrig.raw_metadata["Needs shipped product?"], "No");
+  assert.equal(grantOrig.raw_metadata["Notes"], "Strong fit for the memory work");
+
+  const fellowship = store.itemByUrl("https://fellowship.example.net/apply", FUNDING_CORPUS_ID)!;
+  assert.equal(fellowship.title, "Synthetic Fellowship");
+
+  // The second grant row (same program URL, trailing slash and case aside) is a
+  // duplicate: one Item, a second Original.
+  assert.deepEqual(
+    grant.original_ids.map((id) => store.original(id)!.content_hash),
+    [sha256(liveRows.grant), sha256(liveRows.grant2027)],
+  );
+
+  // The two non-URL Apply link rows (prose, not an http(s) URL) are reported and
+  // skipped, never failing the whole file.
+  assert.deepEqual(report, {
+    records: 5,
+    itemsCreated: 2,
+    originalsCreated: 3,
+    duplicateRecords: 1,
+    errors: [
+      { line: 4, message: "row has an unreadable program URL: (from Grok digest — verify URL)" },
+      { line: 5, message: "row has an unreadable program URL: see newsletter" },
+    ],
+  });
+  assert.equal(store.items().length, 2, "the two prose-URL rows added no items");
+});
+
+test("re-importing the live tracker export is a no-op", () => {
+  const store = new CorpusStore();
+  importTrackerCsv(liveFixture, store, liveOptions);
+  const before = JSON.stringify([store.items(), store.originals()]);
+  const again = importTrackerCsv(liveFixture, store, { ...liveOptions, now: "2026-12-01T00:00:00Z" });
+  assert.equal(again.itemsCreated, 0);
+  assert.equal(again.originalsCreated, 0);
+  assert.equal(JSON.stringify([store.items(), store.originals()]), before);
 });

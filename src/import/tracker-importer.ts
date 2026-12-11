@@ -10,7 +10,10 @@
 //
 // The header row names the columns; it is not an Original. Status, deadline
 // and the tracker's provenance columns (Source, Added By, Added At) become
-// canonical fields; the Original's provenance is the import itself.
+// canonical fields; the Original's provenance is the import itself. The dedup
+// URL comes from `Program URL` or, as on Juno's live tracker, its `Apply link`
+// alias (TRACKER_COLUMN_ALIASES); a row whose URL cell is empty or not an
+// http(s) URL is reported and skipped, never failing the whole file.
 import {
   CorpusStore,
   sha256,
@@ -35,6 +38,23 @@ export const TRACKER_COLUMNS = {
   addedAt: "Added At",
 } as const;
 type Column = keyof typeof TRACKER_COLUMNS;
+
+/**
+ * Accepted aliases for a column's canonical header. Juno's live grants tracker
+ * carries the program URL under `Apply link`, not `Program URL`, so we read the
+ * dedup URL from either. The canonical header wins when both are present; the
+ * aliases are tried in order otherwise. Other columns (Funder, Amount, Source,
+ * Added By, Added At) have no alias and simply stay null when the live tracker
+ * omits them — every header cell still lands in raw_metadata regardless.
+ */
+export const TRACKER_COLUMN_ALIASES: Partial<Record<Column, readonly string[]>> = {
+  url: ["Apply link"],
+};
+
+/** The headers to look for a column under, canonical first then any aliases. */
+function columnHeaders(key: Column): string[] {
+  return [TRACKER_COLUMNS[key], ...(TRACKER_COLUMN_ALIASES[key] ?? [])];
+}
 
 /**
  * Canonical program URL for dedup: http(s) only, host lower-cased, fragment
@@ -126,10 +146,17 @@ function contractErrors(value: unknown, file: string): string[] {
 
 /**
  * Import one grants-tracker CSV export into `store`. Bad rows are reported in
- * the result and skipped; the rest still import. A header without a Program
- * URL column rejects the whole file. Re-importing an export is a no-op.
+ * the result and skipped; the rest still import. A header carrying neither a
+ * Program URL nor an Apply link column rejects the whole file. Re-importing an
+ * export is a no-op.
+ *
+ * When `rawByHash` is given, every captured row's exact bytes are recorded in
+ * it keyed by their content hash — the direct-DB funding runner needs them to
+ * upload each Original to the object store (the same shape readHistoricalExport
+ * returns for the papers path), since a CorpusStore holds only the derived
+ * Original, not its source bytes.
  */
-export function importTrackerCsv(data: Uint8Array | string, store: CorpusStore, opts: ImportOptions): ImportReport {
+export function importTrackerCsv(data: Uint8Array | string, store: CorpusStore, opts: ImportOptions, rawByHash?: Map<string, Buffer>): ImportReport {
   const buf = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   const report: ImportReport = { records: 0, itemsCreated: 0, originalsCreated: 0, duplicateRecords: 0, errors: [] };
 
@@ -148,10 +175,15 @@ export function importTrackerCsv(data: Uint8Array | string, store: CorpusStore, 
   }
   const index = new Map(header.map((h, i) => [headerKey(h), i]));
   const col = {} as Record<Column, number | undefined>;
-  for (const [key, name] of Object.entries(TRACKER_COLUMNS) as [Column, string][]) col[key] = index.get(headerKey(name));
+  // A column resolves to the first of its headers (canonical, then any aliases)
+  // the export actually carries, so the dedup URL is read from `Program URL` or,
+  // as on Juno's live tracker, `Apply link`.
+  for (const key of Object.keys(TRACKER_COLUMNS) as Column[]) {
+    col[key] = columnHeaders(key).map((h) => index.get(headerKey(h))).find((i) => i !== undefined);
+  }
   for (const required of ["program", "url"] as const) {
     if (col[required] === undefined) {
-      report.errors.push({ line: headerRecord.line, message: `header has no ${TRACKER_COLUMNS[required]} column` });
+      report.errors.push({ line: headerRecord.line, message: `header has no ${columnHeaders(required).join(" or ")} column` });
       return report;
     }
   }
@@ -217,6 +249,9 @@ export function importTrackerCsv(data: Uint8Array | string, store: CorpusStore, 
         continue;
       }
     }
+    // Keep the source bytes for a caller that uploads Originals (content-
+    // addressed, so a duplicate row's identical bytes map once).
+    rawByHash?.set(captureHash, Buffer.from(row.bytes));
 
     // Classify identity: dedup on the normalised program URL.
     const existing = store.itemByUrl(url, opts.corpusId);

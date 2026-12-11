@@ -1,7 +1,7 @@
 // One-shot import of Juno's staged weekly papers into the deployed ranker
 // (SPEC A7 Phase 0), run by the Job ranker-corpus-import (deploy/import/).
 //
-// Reads papers-2026-W41.jsonl through papers-2026-W47.jsonl from the export
+// Reads papers-2026-W41.jsonl through papers-2026-W50.jsonl from the export
 // directory, after checking every one of them (and every other file listed)
 // against SHA256SUMS there; a mismatch, or a weekly file the sums do not name,
 // stops the import before anything is posted. Then, record by record in file
@@ -38,8 +38,12 @@ import type { Scorer } from "../kernel/index.ts";
 import { PAPER_RUBRIC_ID } from "./paper-rubric.ts";
 import { readDimensionScores, readScoredAt, readScorer } from "./score-import.ts";
 
-/** The staged weekly files, imported in this order. */
-export const WEEKLY_FILES = ["W41", "W42", "W43", "W44", "W45", "W46", "W47"].map((w) => `papers-2026-${w}.jsonl`);
+/**
+ * The staged weekly files, imported in this order. Juno's full export now
+ * spans W41 through W50 (ten weeks; W48–W50 were added when the export grew),
+ * so juno-historical-import.ts, which imports this list, ingests all ten.
+ */
+export const WEEKLY_FILES = ["W41", "W42", "W43", "W44", "W45", "W46", "W47", "W48", "W49", "W50"].map((w) => `papers-2026-${w}.jsonl`);
 
 const REQUEST_TIMEOUT_MS = 60_000;
 

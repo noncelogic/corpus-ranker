@@ -9,6 +9,7 @@
 //   policy-check    deploy/history-import/policy-check-job.yaml (Job ranker-juno-policy-check)
 //   corpus-import   the deploy/import component (Job ranker-corpus-import)
 //   daily-import    deploy/daily-import/job.yaml (Job ranker-daily-paper-import)
+//   skills-import   deploy/skills-import/job.yaml (Job ranker-skills-import)
 //
 // .github/workflows/publish.yml pushes only
 // noncelogicci.azurecr.io/corpus-ranker:sha-<commit>, never a moving tag
@@ -42,6 +43,7 @@ export const JOBS: Record<string, { resource: string } | { component: string }> 
   "policy-check": { resource: "history-import/policy-check-job.yaml" },
   "corpus-import": { component: "import" },
   "daily-import": { resource: "daily-import/job.yaml" },
+  "skills-import": { resource: "skills-import/job.yaml" },
 };
 
 class UsageError extends Error {}

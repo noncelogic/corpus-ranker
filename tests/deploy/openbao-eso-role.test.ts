@@ -6,9 +6,9 @@
 // path (Rule: policies/placement-defaults.yaml#estate secrets;
 // Rule: policies/placement-defaults.yaml#code_location). Every ExternalSecret
 // in the deploy overlay that reads ClusterSecretStore `openbao` reads only a
-// path those policies grant or the ACR pull grant that
-// devops/openbao/kubernetes-roles/eso-obs.acr-pull.attach.json declares
-// (kv/corpus-ranker/acr-pull, CR-M3-D2-ACRPULL), and the generator-sourced database ExternalSecrets read no store
+// path those policies grant or the GHCR pull grant that
+// devops/openbao/kubernetes-roles/eso-obs.ghcr-pull.attach.json declares
+// (kv/corpus-ranker/ghcr-pull, CR-M3-D2-GHCRPULL), and the generator-sourced database ExternalSecrets read no store
 // (Rule: policies/placement-defaults.yaml#estate grants_from_spec).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,8 +19,8 @@ import { policyPaths } from "./openbao-dev.ts";
 
 const ATTACH_FILE = "devops/openbao/kubernetes-roles/eso-obs.attach.json";
 const ATTACHED = ["external-secrets-corpus-ranker-minio", "external-secrets-corpus-ranker"];
-/** The role's grant on the ranker's ACR pull credential (INTENTS I21), declared in its own attach manifest. */
-const ACR_ATTACH_FILE = "devops/openbao/kubernetes-roles/eso-obs.acr-pull.attach.json";
+/** The role's grant on the ranker's GHCR pull credential (CRANK-382), declared in its own attach manifest. */
+const GHCR_ATTACH_FILE = "devops/openbao/kubernetes-roles/eso-obs.ghcr-pull.attach.json";
 const GENERATED = ["ranker-db-migrator", "ranker-db-service"];
 
 interface Attach {
@@ -103,7 +103,7 @@ function assertReadsGranted(objs: K8sObject[], granted: Set<string>): void {
 }
 
 const grantedByRole = (a: Attach): Set<string> =>
-  new Set([...a.add_token_policies, ...readAttach(ACR_ATTACH_FILE).add_token_policies].map((p) => grantedPath(p.file)));
+  new Set([...a.add_token_policies, ...readAttach(GHCR_ATTACH_FILE).add_token_policies].map((p) => grantedPath(p.file)));
 
 test("the eso-obs attach manifest names mount kubernetes, role eso-obs and exactly the two ranker read policy files, adding only", () => {
   const a = readAttach();
@@ -131,10 +131,10 @@ test("the eso-obs attach manifest names mount kubernetes, role eso-obs and exact
   assert.throws(() => grantedPath("devops/openbao/policies/corpus-ranker-minio-provision.hcl"));
 });
 
-test("every ExternalSecret that reads ClusterSecretStore openbao reads only a kv path an attached policy or the role's attached ACR pull policy covers, and the generator-sourced database ExternalSecrets read no store", () => {
+test("every ExternalSecret that reads ClusterSecretStore openbao reads only a kv path an attached policy or the role's attached GHCR pull policy covers, and the generator-sourced database ExternalSecrets read no store", () => {
   const objs = renderObjects();
   const granted = grantedByRole(readAttach());
-  assert.deepEqual([...granted].sort(), ["corpus-ranker/acr-pull", "corpus-ranker/api-keys", "corpus-ranker/minio"]);
+  assert.deepEqual([...granted].sort(), ["corpus-ranker/api-keys", "corpus-ranker/ghcr-pull", "corpus-ranker/minio"]);
   assertReadsGranted(objs, granted);
 
   // The check refuses an ungranted path, a find, and a store read on a generated secret.
@@ -151,7 +151,7 @@ test("every ExternalSecret that reads ClusterSecretStore openbao reads only a kv
   assert.throws(() => assertReadsGranted(mutate("ranker-db-service", (s) => (s.secretStoreRef = { kind: "ClusterSecretStore", name: "openbao" })), granted));
   assert.throws(() =>
     assertReadsGranted(
-      mutate("ranker-db-migrator", (s) => s.data = [{ secretKey: "x", sourceRef: { storeRef: { kind: "ClusterSecretStore", name: "openbao" } }, remoteRef: { key: "corpus-ranker/acr-pull" } }]),
+      mutate("ranker-db-migrator", (s) => s.data = [{ secretKey: "x", sourceRef: { storeRef: { kind: "ClusterSecretStore", name: "openbao" } }, remoteRef: { key: "corpus-ranker/ghcr-pull" } }]),
       granted,
     ),
   );
@@ -162,7 +162,7 @@ test("every ExternalSecret that reads ClusterSecretStore openbao reads only a kv
 // the exact kv/data/corpus-ranker/api-keys and kv/data/corpus-ranker/minio
 // grants of external-secrets-corpus-ranker and external-secrets-corpus-ranker-minio
 // (granted and read back 2026-11-20, CRANK-188; Rule: policies/placement-defaults.yaml#estate,
-// Rule: policies/placement-defaults.yaml#code_location). The ACR pull grant is
+// Rule: policies/placement-defaults.yaml#code_location). The GHCR pull grant is
 // not one of those policies, so none of these readers may use it.
 const ATTACHED_READERS: Record<string, string> = {
   "ranker-api-keys": "kv/data/corpus-ranker/api-keys",
@@ -230,7 +230,7 @@ test("ranker-api-keys, ranker-minio and ranker-minio-service each read through C
   );
   assert.throws(() => assertAttachedReaders(mutate("ranker-api-keys", (s) => (s.dataFrom = [{ sourceRef: { generatorRef: { kind: "Password", name: "ranker-db-password" } } }])), a));
   assert.throws(() => assertAttachedReaders(mutate("ranker-api-keys", (s) => (s.dataFrom = [{ find: { path: "corpus-ranker" } }])), a));
-  assert.throws(() => assertAttachedReaders(mutate("ranker-minio", (s) => (s.data[0].remoteRef.key = "corpus-ranker/acr-pull")), a));
+  assert.throws(() => assertAttachedReaders(mutate("ranker-minio", (s) => (s.data[0].remoteRef.key = "corpus-ranker/ghcr-pull")), a));
   assert.throws(() => assertAttachedReaders(mutate("ranker-api-keys", (s) => (s.dataFrom = [{ extract: { key: "corpus-ranker/minio" } }])), a));
   assert.throws(() => assertAttachedReaders(mutate("ranker-minio-service", (s) => (s.data[1].remoteRef.key = "corpus-ranker/api-keys")), a));
 });

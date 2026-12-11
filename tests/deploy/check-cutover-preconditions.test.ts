@@ -5,7 +5,7 @@
 //
 //   1. populated data store: Job ranker-juno-history-import is Complete;
 //   2. workload image pulls: the image the corpus-ranker Application pins is
-//      pullable (deploy/acr/check-image-pull.ts's comparison);
+//      pullable (deploy/ghcr/check-image-pull.ts's comparison);
 //   3. runtime secrets: every ExternalSecret in the namespace is Ready;
 //   4. single writer: exactly one Argo CD Application, corpus-ranker, targets
 //      the namespace;
@@ -24,10 +24,10 @@ import { deployDir } from "./render.ts";
 import { listAll } from "../../deploy/estate/kube-pager.ts";
 
 const checker = resolve(deployDir, "estate", "check-cutover-preconditions.ts");
-const ACR = "noncelogicci.azurecr.io/corpus-ranker";
+const GHCR = "ghcr.io/noncelogic/corpus-ranker";
 const SHA = "535bf267a9c1d0e4b2f3a4c5d6e7f8091a2b3c4d";
-const PINNED = `${ACR}:sha-${SHA}`;
-const GHCR = `ghcr.io/noncelogic/corpus-ranker:sha-${SHA}`;
+const PINNED = `${GHCR}:sha-${SHA}`;
+const ACR = `noncelogicci.azurecr.io/corpus-ranker:sha-${SHA}`;
 const PG = "ghcr.io/cloudnative-pg/postgresql:17.7-standard-trixie";
 const DIGEST = "sha256:d81e672d0000000000000000000000000000000000000000000000000000000f";
 const NS = "corpus-ranker";
@@ -267,13 +267,13 @@ test("refuses naming the failed precondition for each case (import Job absent or
       expect: [/Rollout\/ranker-api: pod ranker-api-7c9d5b8f6d-x2k4q container api never ran: waiting \(ImagePullBackOff/],
     },
     {
-      name: "Application pins the ghcr.io bridge image",
+      name: "Application pins the dead azurecr.io bridge image",
       estate: (e) => {
-        const app = application("corpus-ranker", { images: [`${ACR}=${GHCR}`] });
+        const app = application("corpus-ranker", { images: [`${GHCR}=${ACR}`] });
         return { ...e, app, applications: [app] };
       },
       precondition: "workload image pulls",
-      expect: [/image entry .*ghcr\.io/],
+      expect: [/image entry .*azurecr\.io/],
     },
     {
       name: "an ExternalSecret not Ready",

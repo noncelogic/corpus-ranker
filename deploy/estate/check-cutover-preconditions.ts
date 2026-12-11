@@ -13,7 +13,7 @@
 //      condition Complete=True (the Juno history import ran to the end);
 //   2. workload image pulls: the image the corpus-ranker Application
 //      (namespace argocd) pins is pullable -- the comparison of
-//      deploy/acr/check-image-pull.ts (checkImagePull) on the Application and
+//      deploy/ghcr/check-image-pull.ts (checkImagePull) on the Application and
 //      the pods of the API Rollout and the migration Job, read here through
 //      the API instead of kubectl;
 //   3. runtime secrets: there is at least one ExternalSecret in the namespace
@@ -42,7 +42,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest, type RequestOptions } from "node:https";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP, checkImagePull, ReadError as ImageReadError, WORKLOADS } from "../acr/check-image-pull.ts";
+import { APP, checkImagePull, ReadError as ImageReadError, WORKLOADS } from "../ghcr/check-image-pull.ts";
 import { parseYamlDocs } from "../yaml.ts";
 import { listAll, PagerError } from "./kube-pager.ts";
 

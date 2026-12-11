@@ -1,7 +1,6 @@
 # Bounded retry for publish.yml's external build and push (CR-PUBLISH-RETRY;
-# CRANK-219), sourced (`. .github/scripts/publish-retry.sh`). The credential
-# preflight's calls are retried inside estate-registry-credential.mjs on the
-# same terms.
+# CRANK-219), sourced (`. .github/scripts/publish-retry.sh`). The GHCR login
+# step itself is a single `docker login` and is not wrapped here.
 #
 #   publish_retry <operation> <deadline-seconds> <command> [args...]
 #

@@ -5,7 +5,7 @@
 # external-secrets-corpus-ranker-minio.hcl. Both are attached estate-side,
 # add-only, to the Kubernetes auth role eso-obs the `openbao` ClusterSecretStore
 # logs in with (devops/openbao/kubernetes-roles/eso-obs.attach.json), beside
-# the estate-held ACR pull grant (kv/corpus-ranker/acr-pull); this one's only reader in this product is
+# the estate-held GHCR pull grant (kv/corpus-ranker/ghcr-pull); this one's only reader in this product is
 # the ExternalSecret `ranker-api-keys` (kv/corpus-ranker/api-keys, written by
 # the ranker-api-keys-generate Job) in deploy/externalsecrets.yaml.
 # tests/deploy/external-secrets.test.ts loads it alone into a throwaway OpenBao.

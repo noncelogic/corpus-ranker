@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { freshDatabase } from "../schema/fresh-db.ts";
 import { deployDir, parseYamlDocs, renderObjects, repoRoot, type K8sObject } from "./render.ts";
 
-const IMAGE = "noncelogicci.azurecr.io/corpus-ranker";
+const IMAGE = "ghcr.io/noncelogic/corpus-ranker";
 const JOB = "ranker-juno-policy-check";
 
 function readJob(file: string): K8sObject {

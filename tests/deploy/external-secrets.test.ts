@@ -269,12 +269,11 @@ test("every non-database secret environment variable the rendered ranker API Rol
   );
 });
 
-// CR-IMAGE-ACR (INTENTS I21; Rule: policies/placement-defaults.yaml#credentials):
-// the ranker's own pull-only ACR token corpus-ranker-pull is custodied
-// estate-side at kv/corpus-ranker/acr-pull, which the estate External Secrets
-// role may read (meta-harness devops/aks/corpus-ranker-argo/README.md). The
-// API's image pull secret is synced from that one path and nothing else.
-test("the ranker's image pull secret is an ExternalSecret sourced from kv/corpus-ranker/acr-pull", () => {
+// CR-IMAGE-GHCR (CRANK-382; Rule: policies/placement-defaults.yaml#credentials):
+// the ranker's own pull-only GHCR credential is custodied estate-side at
+// kv/corpus-ranker/ghcr-pull, which the estate External Secrets role may read.
+// The API's image pull secret is synced from that one path and nothing else.
+test("the ranker's image pull secret is an ExternalSecret sourced from kv/corpus-ranker/ghcr-pull", () => {
   const objs = renderObjects();
   const api = find(objs, "Rollout", "ranker-api");
   const pullSecrets = ((api.spec.template.spec.imagePullSecrets ?? []) as Array<{ name: string }>).map((s) => s.name);
@@ -283,7 +282,7 @@ test("the ranker's image pull secret is an ExternalSecret sourced from kv/corpus
   assertFromOpenBao(es);
   assert.equal(es.spec.target.template?.type, "kubernetes.io/dockerconfigjson");
   const keys = new Set((es.spec.data as Array<{ remoteRef: { key: string } }>).map((d) => d.remoteRef.key));
-  assert.deepEqual([...keys], ["corpus-ranker/acr-pull"], "the pull secret reads kv/corpus-ranker/acr-pull and nothing else");
+  assert.deepEqual([...keys], ["corpus-ranker/ghcr-pull"], "the pull secret reads kv/corpus-ranker/ghcr-pull and nothing else");
 });
 
 // CR-D1-SECRETS-ROLLOUT / CR-M3-D2d acceptance (CRANK-140; Rule: policies/placement-defaults.yaml#estate
@@ -330,7 +329,7 @@ async function assertSinglePathPolicy(t: TestContext, policyName: string, path: 
   bao.root("policy", "write", policyName, "/tmp/policy.hcl");
   bao.root("kv", "put", "-mount=kv", "corpus-ranker/api-keys", "joe=api-secret");
   bao.root("kv", "put", "-mount=kv", "corpus-ranker/minio", "root-user=r", "root-password=p", "service-user=s", "service-password=q");
-  bao.root("kv", "put", "-mount=kv", "corpus-ranker/acr-pull", "username=u", "password=p");
+  bao.root("kv", "put", "-mount=kv", "corpus-ranker/ghcr-pull", "username=u", "password=p");
   bao.root("kv", "put", "-mount=kv", "other-product/api-keys", "x=y");
   const before = bao.root("kv", "get", "-format=json", "-mount=kv", path);
   const token = JSON.parse(bao.root("token", "create", "-format=json", `-policy=${policyName}`)).auth.client_token as string;
@@ -347,7 +346,7 @@ async function assertSinglePathPolicy(t: TestContext, policyName: string, path: 
     ["kv", "list", "-mount=kv", "corpus-ranker"],
     ["kv", "metadata", "get", "-mount=kv", path],
     ["kv", "metadata", "get", "-mount=kv", other],
-    ["kv", "get", "-mount=kv", "corpus-ranker/acr-pull"],
+    ["kv", "get", "-mount=kv", "corpus-ranker/ghcr-pull"],
     ["kv", "get", "-mount=kv", `${path}-old`],
     ["kv", "get", "-mount=kv", "other-product/api-keys"],
     ["policy", "list"],
@@ -445,7 +444,7 @@ test("the ExternalSecret store role names both exact-path corpus-ranker read pol
   // A token holding the role's policies reads every path the rendered openbao ExternalSecrets read, and eso-sync's.
   const token = JSON.parse(bao.root("token", "create", "-format=json", ...(after.token_policies as string[]).map((p) => `-policy=${p}`))).auth.client_token as string;
   const keys = new Set(renderObjects().filter((o) => o.kind === "ExternalSecret" && o.spec?.secretStoreRef?.name === "openbao").flatMap(remotePaths));
-  for (const key of [...keys].filter((k) => k !== "corpus-ranker/acr-pull")) {
+  for (const key of [...keys].filter((k) => k !== "corpus-ranker/ghcr-pull")) {
     const [code, out] = bao.as(token, "kv", "get", "-mount=kv", key);
     assert.equal(code, 0, `the role cannot read kv/${key}: ${out}`);
   }

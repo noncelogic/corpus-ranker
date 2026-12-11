@@ -288,7 +288,7 @@ test("the rendered import Job mounts juno-papers-export read-only, checks SHA256
   assert.equal(envOf(importer!, "RANKER_API_URL")?.value, `http://ranker-api.${NAMESPACE}.svc.cluster.local:8080`, "posts to the ranker-api Service");
   assert.match(envOf(importer!, "RANKER_CORPUS_ID")?.value ?? "", /^cr_corpus_[A-Za-z0-9]+$/);
   assert.deepEqual(envOf(importer!, "RANKER_API_KEY")?.valueFrom, { secretKeyRef: { name: "ranker-api-keys", key: "joe" } }, "the API key comes from the ranker-api-keys Secret");
-  assert.equal(importer!.image, "noncelogicci.azurecr.io/corpus-ranker:sha-535bf267131c58c223a3577c770fe4bb1a4b9528", "runs the published ranker image");
+  assert.equal(importer!.image, "ghcr.io/noncelogic/corpus-ranker:sha-535bf267131c58c223a3577c770fe4bb1a4b9528", "runs the published ranker image");
 
   // --- Not part of the normal sync -------------------------------------------
   assert.deepEqual(

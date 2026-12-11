@@ -1,6 +1,6 @@
 // The estate External Secrets role attach manifests
 // (devops/openbao/kubernetes-roles/eso-obs.attach.json by default, or another
-// eso-obs[.<name>].attach.json beside it such as eso-obs.acr-pull.attach.json),
+// eso-obs[.<name>].attach.json beside it such as eso-obs.ghcr-pull.attach.json),
 // read and validated for the scripts that apply them (attach-eso.ts) and read
 // them back (check-eso-attach.ts). A malformed manifest is a ReadError, never a
 // guess.

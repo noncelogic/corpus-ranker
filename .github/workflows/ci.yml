@@ -41,10 +41,10 @@ jobs:
   # arguments, labels), and this job then checks the built image's manifest
   # platform and metadata labels against what publish pushes. It runs on pull
   # requests and on main alike, so main runs nothing the pull request did not
-  # prove (policy main-stays-green). It holds no write scope, no id-token, no
-  # OpenBao address and no runner-mounted credential: it never logs in to or
-  # pushes to the estate registry (noncelogicci.azurecr.io); publish.yml does
-  # that once per merge to main, on the corpus-ranker-ci self-hosted runner.
+  # prove (policy main-stays-green). It holds no write scope and no packages
+  # permission: it never logs in to or pushes to GHCR
+  # (ghcr.io/noncelogic/corpus-ranker); publish.yml does that once per merge to
+  # main, with the GITHUB_TOKEN packages:write scope on a GitHub-hosted runner.
   image:
     needs: test
     runs-on: ubuntu-latest

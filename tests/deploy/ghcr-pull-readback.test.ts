@@ -1,10 +1,10 @@
-// CR-IMAGE-ACR-D1 acceptance (deploy step CRANK-212): deploy/acr/check-image-pull.ts
+// CR-IMAGE-GHCR-D1 acceptance (deploy step CRANK-212; CRANK-382): deploy/ghcr/check-image-pull.ts
 // reads the corpus-ranker Argo CD Application and the pods of the API
 // Rollout and the migration Job back through kubectl, and exits 0 only when
 //
 //   - the Application's only kustomize image entry pins
-//     noncelogicci.azurecr.io/corpus-ranker to a sha-<commit> tag,
-//   - the Application carries no ExternalSecret patch (the ranker-ghcr-pull
+//     ghcr.io/noncelogic/corpus-ranker to a sha-<commit> tag,
+//   - the Application carries no ExternalSecret patch (the old ranker-acr-pull
 //     bridge is gone), and
 //   - every API and migration pod ran that pinned image.
 //
@@ -20,11 +20,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deployDir } from "./render.ts";
 
-const checker = resolve(deployDir, "acr", "check-image-pull.ts");
-const ACR = "noncelogicci.azurecr.io/corpus-ranker";
+const checker = resolve(deployDir, "ghcr", "check-image-pull.ts");
+const GHCR = "ghcr.io/noncelogic/corpus-ranker";
 const SHA = "14095ff61463816b1b4ea2ab3328ebf73f07fda4";
-const PINNED = `${ACR}:sha-${SHA}`;
-const GHCR = `ghcr.io/noncelogic/corpus-ranker:sha-${SHA}`;
+const PINNED = `${GHCR}:sha-${SHA}`;
+const ACR = `noncelogicci.azurecr.io/corpus-ranker:sha-${SHA}`;
 const PG = "ghcr.io/cloudnative-pg/postgresql:17.7-standard-trixie@sha256:e079dae5253fa6ed26fc65fda06d515af764dbec392dd4b46b17ab11eebd8131";
 const DIGEST = "sha256:d81e672d0000000000000000000000000000000000000000000000000000000f";
 
@@ -32,10 +32,10 @@ const APP_ARGS = "get applications.argoproj.io corpus-ranker -n argocd -o json";
 const API_ARGS = "get pods -n corpus-ranker -l app.kubernetes.io/name=ranker-api -o json";
 const MIGRATE_ARGS = "get pods -n corpus-ranker -l app.kubernetes.io/name=ranker-db-migrate -o json";
 
-/** The bridge patch meta-harness carried while the ranker pulled from GHCR. */
-const GHCR_PATCH = {
+/** The dead bridge patch meta-harness carried while the ranker still pulled from ACR. */
+const ACR_PATCH = {
   target: { kind: "ExternalSecret", name: "ranker-registry-pull" },
-  patch: "- op: replace\n  path: /spec/data/0/remoteRef/key\n  value: corpus-ranker/ghcr-pull\n- op: replace\n  path: /spec/target/name\n  value: ranker-ghcr-pull\n",
+  patch: "- op: replace\n  path: /spec/data/0/remoteRef/key\n  value: corpus-ranker/acr-pull\n- op: replace\n  path: /spec/target/name\n  value: ranker-acr-pull\n",
 };
 /** A Job patch that stays until CRANK-208 deploys; not an ExternalSecret patch. */
 const BAO_ADDR_PATCH = {
@@ -167,7 +167,7 @@ function runChecker(pathPrefix: string) {
   return { code: r.status, stdout: r.stdout, stderr: r.stderr, output: `${r.stdout}${r.stderr}` };
 }
 
-test("readback passes when the Application pins the ACR sha tag without an ExternalSecret patch and the API and migration pods ran that image", (t) => {
+test("readback passes when the Application pins the GHCR sha tag without an ExternalSecret patch and the API and migration pods ran that image", (t) => {
   const kubectl = fakeKubectl(t, goodReads());
   const r = runChecker(kubectl.dir);
   assert.equal(r.code, 0, r.output);
@@ -181,7 +181,7 @@ test("readback passes when the Application pins the ACR sha tag without an Exter
   // The explicit override form naming the same image, a rolled API with two pods, and no patches at all.
   const same = runChecker(
     fakeKubectl(t, {
-      app: application({ images: [`${ACR}=${PINNED}`] }),
+      app: application({ images: [`${GHCR}=${PINNED}`] }),
       api: podList(apiPod("ranker-api-7c9d5b8f6d-x2k4q", PINNED), apiPod("ranker-api-7c9d5b8f6d-9fj2w", PINNED)),
       migrate: podList(migratePod("ranker-db-migrate-8qz7m", PINNED)),
     }).dir,
@@ -213,39 +213,39 @@ test("readback passes when the Application pins the ACR sha tag without an Exter
   assert.match(restarted.stdout, /container api ran .*last terminated, exit 1/);
 });
 
-test("readback fails naming the bridge entry when the Application still carries the ghcr.io image override or the ranker-ghcr-pull ExternalSecret patch", (t) => {
+test("readback fails naming the bridge entry when the Application still carries the noncelogicci.azurecr.io image override or the ranker-acr-pull ExternalSecret patch", (t) => {
   const cases: Array<{ name: string; app?: string; expect: RegExp[] }> = [
     {
-      name: "the ghcr.io image override (today's bridge)",
-      app: application({ images: [`${ACR}=${GHCR}`], patches: [GHCR_PATCH, BAO_ADDR_PATCH] }),
-      expect: [/image entry .*ghcr\.io\/noncelogic\/corpus-ranker/, /ExternalSecret\/ranker-registry-pull/, /ranker-ghcr-pull/],
+      name: "the dead azurecr.io image override",
+      app: application({ images: [`${GHCR}=${ACR}`], patches: [ACR_PATCH, BAO_ADDR_PATCH] }),
+      expect: [/image entry .*noncelogicci\.azurecr\.io\/corpus-ranker/, /ExternalSecret\/ranker-registry-pull/, /ranker-acr-pull/],
     },
     {
-      name: "the ghcr.io image override alone",
-      app: application({ images: [`${ACR}=${GHCR}`], patches: [BAO_ADDR_PATCH] }),
-      expect: [/image entry .*ghcr\.io\/noncelogic\/corpus-ranker/],
+      name: "the dead azurecr.io image override alone",
+      app: application({ images: [`${GHCR}=${ACR}`], patches: [BAO_ADDR_PATCH] }),
+      expect: [/image entry .*noncelogicci\.azurecr\.io\/corpus-ranker/],
     },
     {
       name: "the ExternalSecret patch alone",
-      app: application({ images: [PINNED], patches: [GHCR_PATCH, BAO_ADDR_PATCH] }),
-      expect: [/patch .*ExternalSecret\/ranker-registry-pull/, /ranker-ghcr-pull/],
+      app: application({ images: [PINNED], patches: [ACR_PATCH, BAO_ADDR_PATCH] }),
+      expect: [/patch .*ExternalSecret\/ranker-registry-pull/, /ranker-acr-pull/],
     },
     {
       name: "an ExternalSecret patch whose target is only in the patch text",
       app: application({
         images: [PINNED],
-        patches: [{ patch: "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: ranker-registry-pull\nspec:\n  target:\n    name: ranker-ghcr-pull\n" }],
+        patches: [{ patch: "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: ranker-registry-pull\nspec:\n  target:\n    name: ranker-acr-pull\n" }],
       }),
-      expect: [/patch .*ExternalSecret/, /ranker-ghcr-pull/],
+      expect: [/patch .*ExternalSecret/, /ranker-acr-pull/],
     },
     {
-      name: "a second image entry next to the ACR pin",
-      app: application({ images: [PINNED, GHCR] }),
-      expect: [/2 image entries/, /ghcr\.io\/noncelogic\/corpus-ranker/],
+      name: "a second image entry next to the GHCR pin",
+      app: application({ images: [PINNED, ACR] }),
+      expect: [/2 image entries/, /noncelogicci\.azurecr\.io\/corpus-ranker/],
     },
     {
-      name: "an ACR entry that is not a sha tag",
-      app: application({ images: [`${ACR}:main`] }),
+      name: "a GHCR entry that is not a sha tag",
+      app: application({ images: [`${GHCR}:main`] }),
       expect: [/image entry .*corpus-ranker:main.* sha-/],
     },
     {
@@ -267,13 +267,13 @@ test("readback fails naming the bridge entry when the Application still carries 
   }
 });
 
-test("readback fails naming the workload when an API or migration pod ran an image other than the pinned noncelogicci.azurecr.io sha tag", (t) => {
-  const OTHER_SHA = `${ACR}:sha-${"a".repeat(40)}`;
+test("readback fails naming the workload when an API or migration pod ran an image other than the pinned ghcr.io/noncelogic sha tag", (t) => {
+  const OTHER_SHA = `${GHCR}:sha-${"a".repeat(40)}`;
   const cases: Array<{ name: string; api?: string; migrate?: string; expect: RegExp[]; not?: RegExp[] }> = [
     {
-      name: "an API pod still on the ghcr.io image",
-      api: podList(apiPod("ranker-api-7c9d5b8f6d-x2k4q", PINNED), apiPod("ranker-api-5f6b7d9c8-old11", GHCR)),
-      expect: [/Rollout\/ranker-api: pod ranker-api-5f6b7d9c8-old11 container api ran ghcr\.io\/noncelogic\/corpus-ranker/],
+      name: "an API pod still on the dead azurecr.io image",
+      api: podList(apiPod("ranker-api-7c9d5b8f6d-x2k4q", PINNED), apiPod("ranker-api-5f6b7d9c8-old11", ACR)),
+      expect: [/Rollout\/ranker-api: pod ranker-api-5f6b7d9c8-old11 container api ran noncelogicci\.azurecr\.io\/corpus-ranker/],
       not: [/x2k4q/],
     },
     {
@@ -283,16 +283,16 @@ test("readback fails naming the workload when an API or migration pod ran an ima
     },
     {
       name: "an API pod on the unpinned main tag",
-      api: podList(apiPod("ranker-api-7c9d5b8f6d-x2k4q", `${ACR}:main`)),
+      api: podList(apiPod("ranker-api-7c9d5b8f6d-x2k4q", `${GHCR}:main`)),
       expect: [/Rollout\/ranker-api: pod ranker-api-7c9d5b8f6d-x2k4q container api ran .*corpus-ranker:main/],
     },
     {
       name: "a pod whose spec names the pin but whose status reports another image",
       api: podList({
         ...apiPod("ranker-api-7c9d5b8f6d-x2k4q", PINNED),
-        status: { containerStatuses: [runningStatus("api", GHCR)] },
+        status: { containerStatuses: [runningStatus("api", ACR)] },
       }),
-      expect: [/Rollout\/ranker-api: pod ranker-api-7c9d5b8f6d-x2k4q container api ran ghcr\.io/],
+      expect: [/Rollout\/ranker-api: pod ranker-api-7c9d5b8f6d-x2k4q container api ran noncelogicci\.azurecr\.io/],
     },
     {
       name: "API and migration containers stuck in image pull with the pin in status.image but no run",
@@ -312,7 +312,7 @@ test("readback fails naming the workload when an API or migration pod ran an ima
         /Rollout\/ranker-api: pod ranker-api-7c9d5b8f6d-x2k4q container api never ran: waiting \(ImagePullBackOff/,
         /Job\/ranker-db-migrate: pod ranker-db-migrate-8qz7m container migrations never ran: waiting \(ErrImagePull/,
       ],
-      not: [/ ran noncelogicci/],
+      not: [/ ran ghcr\.io/],
     },
     {
       name: "a running container whose status names the pin but reports no imageID",
@@ -323,15 +323,15 @@ test("readback fails naming the workload when an API or migration pod ran an ima
       expect: [/Rollout\/ranker-api: pod ranker-api-7c9d5b8f6d-x2k4q container api ran .* but reports no imageID/],
     },
     {
-      name: "a completed migration whose imageID is a digest of the ghcr.io image",
+      name: "a completed migration whose imageID is a digest of the dead azurecr.io image",
       migrate: podList({
         ...migratePod("ranker-db-migrate-8qz7m", PINNED),
         status: {
-          initContainerStatuses: [{ ...completedInitStatus("migrations", PINNED), imageID: `ghcr.io/noncelogic/corpus-ranker@${DIGEST}` }],
+          initContainerStatuses: [{ ...completedInitStatus("migrations", PINNED), imageID: `noncelogicci.azurecr.io/corpus-ranker@${DIGEST}` }],
           containerStatuses: [runningStatus("migrate", PG)],
         },
       }),
-      expect: [/Job\/ranker-db-migrate: pod ranker-db-migrate-8qz7m container migrations ran .* is not a digest of noncelogicci\.azurecr\.io\/corpus-ranker/],
+      expect: [/Job\/ranker-db-migrate: pod ranker-db-migrate-8qz7m container migrations ran .* is not a digest of ghcr\.io\/noncelogic\/corpus-ranker/],
     },
     {
       name: "no migration pod left to read",

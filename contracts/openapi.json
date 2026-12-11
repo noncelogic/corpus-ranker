@@ -1560,6 +1560,31 @@
                 }
               }
             }
+          },
+          "item": {
+            "type": "object",
+            "description": "The Item's own stored fields (SPEC A2.3): provenance for a downstream catalog. Optional; present on live reads.",
+            "required": [
+              "title",
+              "summary",
+              "canonical_fields",
+              "identity_keys"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "$ref": "schemas/v1/item.schema.json#/properties/title"
+              },
+              "summary": {
+                "$ref": "schemas/v1/item.schema.json#/properties/summary"
+              },
+              "canonical_fields": {
+                "$ref": "schemas/v1/item.schema.json#/properties/canonical_fields"
+              },
+              "identity_keys": {
+                "$ref": "schemas/v1/item.schema.json#/properties/identity_keys"
+              }
+            }
           }
         }
       },

@@ -5,6 +5,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server } f
 import { fileURLToPath } from "node:url";
 import { authenticate } from "./api/auth.ts";
 import { capture, type ApiResponse } from "./api/capture.ts";
+import { explainItem } from "./api/item-explain.ts";
 import { getPolicy } from "./api/policy-read.ts";
 import { DEFAULT_READINESS_TIMEOUT_MS, readiness } from "./api/readiness.ts";
 import { score } from "./api/score.ts";
@@ -57,6 +58,7 @@ export interface ServerDeps {
 
 const ORIGINALS = /^\/v1\/corpora\/([^/?#]+)\/originals$/;
 const POLICY_VERSION = /^\/v1\/policies\/([^/?#]+)\/versions\/([^/?#]+)$/;
+const ITEM_EXPLAIN = /^\/v1\/items\/([^/?#]+)\/explain$/;
 
 /**
  * The contract operationId a (method, path) matches, for the usage record, or
@@ -68,6 +70,7 @@ function operationOf(method: string, path: string): string | null {
   if (method === "GET" && (path === "/healthz" || path === "/readyz")) return null;
   if (method === "POST" && ORIGINALS.test(path)) return "capture";
   if (method === "GET" && POLICY_VERSION.test(path)) return "get_policy";
+  if (method === "GET" && ITEM_EXPLAIN.test(path)) return "explain_score";
   if (method === "POST" && path === "/v1/scores") return "score";
   if (method === "POST" && path === "/v1/top-n") return "get_top_n";
   return "unmatched";
@@ -126,6 +129,19 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
         return { status: 400, body: { error: "invalid_request", message: "path is not valid percent-encoding" } };
       }
       return getPolicy(policyId, version, { db });
+    }
+    const itemExplain = ITEM_EXPLAIN.exec(path);
+    if (itemExplain && req.method === "GET") {
+      const auth = authenticate(req.headers, apiKeys);
+      if ("status" in auth) return auth;
+      let itemId: string;
+      try {
+        itemId = decodeURIComponent(itemExplain[1]!);
+      } catch {
+        return { status: 400, body: { error: "invalid_request", message: "path is not valid percent-encoding" } };
+      }
+      const policyId = new URL(req.url ?? "/", "http://ranker").searchParams.get("policy_id");
+      return explainItem(itemId, policyId, { db });
     }
     if (req.method === "POST" && path === "/v1/scores") return score(await readBody(req), { db, now });
     if (req.method === "POST" && path === "/v1/top-n") return topN(await readBody(req), { db, now });

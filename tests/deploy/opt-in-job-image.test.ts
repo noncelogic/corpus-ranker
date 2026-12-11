@@ -22,6 +22,7 @@ const JOBS: Record<string, { name: string; containers: string[] }> = {
   "policy-check": { name: "ranker-juno-policy-check", containers: ["check-policy"] },
   "corpus-import": { name: "ranker-corpus-import", containers: ["verify", "import"] },
   "daily-import": { name: "ranker-daily-paper-import", containers: ["verify", "import"] },
+  "skills-import": { name: "ranker-skills-import", containers: ["verify", "import"] },
 };
 
 const run = (...args: string[]) =>

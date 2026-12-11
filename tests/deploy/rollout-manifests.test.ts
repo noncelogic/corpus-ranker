@@ -24,7 +24,7 @@ const wave = (o: K8sObject): number => Number(o.metadata.annotations?.[WAVE]);
 // overlay at targetRevision main. AppProject corpus-ranker permits only
 // namespace corpus-ranker, so every rendered namespaced object targets it; an
 // Application rendered here would land in namespace argocd and, if admitted,
-// replace the estate spec. deploy/acr/check-image-pull.ts reads the estate
+// replace the estate spec. deploy/ghcr/check-image-pull.ts reads the estate
 // Application from the cluster.
 test("kustomize build deploy/ renders no Argo CD Application and every rendered namespaced object targets namespace corpus-ranker", () => {
   const objects = renderObjects();
@@ -73,7 +73,7 @@ test("the ranker API is a blue/green Rollout with active and preview Services, a
   const containers = rollout.spec.template.spec.containers as Array<Record<string, any>>;
   const api = containers.find((c) => c.name === "api");
   assert.ok(api, "the Rollout runs the api container");
-  assert.match(api.image, /^noncelogicci\.azurecr\.io\/corpus-ranker[:@]/);
+  assert.match(api.image, /^ghcr\.io\/noncelogic\/corpus-ranker[:@]/);
 });
 
 test("the Rollout promotes a new revision only after its readiness probe, which checks the database and the object store, passes", () => {

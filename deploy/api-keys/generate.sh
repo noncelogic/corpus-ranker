@@ -7,10 +7,10 @@
 #
 # The principals are the ones CR-D1-DEC-PRINCIPALS authorises, fixed here
 # rather than chosen at run time (Rule:
-# policies/placement-defaults.yaml#service_access): at the first deployment
-# only the owner's principal, `joe`, gets a key, with full scope. The agent
-# principals (CortexPlane, Hermes) get theirs in a later routine decision,
-# each scoped to the operations its loop needs; Juno gets no new keys.
+# policies/placement-defaults.yaml#service_access): per the 2026-12-11 owner
+# decision `joe`, `juno` and `harness` each get a full-scope key. The other
+# agent principals (CortexPlane, Hermes) get theirs in a later routine
+# decision, each scoped to the operations its loop needs.
 #
 # Idempotent: the write is check-and-set 0, which OpenBao (and the role's
 # policy, create and read only) accepts only while the path is empty. When a
@@ -29,7 +29,7 @@
 # tests/deploy/api-keys-job.test.ts holds all of this.
 set -eu
 
-PRINCIPALS="joe"
+PRINCIPALS="joe juno harness"
 
 if [ "$#" -ne 0 ]; then
   echo "usage: $0" >&2

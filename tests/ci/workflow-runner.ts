@@ -55,6 +55,8 @@ export interface RunnerOptions {
   event: WorkflowEvent;
   workspace: string;
   repository: string;
+  /** github.actor for the run; defaults to the repository owner. */
+  actor?: string;
   vars?: Record<string, string>;
   secrets?: Record<string, string>;
   /** Host environment every step inherits (PATH with any stand-ins, HOME, mounts...). */
@@ -110,6 +112,8 @@ export function triggers(workflow: Map_, event: WorkflowEvent): boolean {
 interface Context {
   event: WorkflowEvent;
   repository: string;
+  /** The actor that raised the event (github.actor); defaults to the repository owner. */
+  actor?: string;
   vars: Record<string, string>;
   secrets: Record<string, string>;
   onSecretRead?: (name: string) => void;
@@ -138,6 +142,7 @@ function operand(raw: string, ctx: Context): string | boolean {
     "github.ref": ctx.event.ref,
     "github.sha": ctx.event.sha,
     "github.repository": ctx.repository,
+    "github.actor": ctx.actor ?? ctx.repository.split("/")[0]!,
   };
   if (s in github) return github[s]!;
   if ((m = /^inputs\.([A-Za-z_][\w-]*)$/.exec(s))) return ctx.event.inputs?.[m[1]!] ?? "";
@@ -247,6 +252,7 @@ export async function runEvent(opts: RunnerOptions): Promise<JobRun[]> {
   const ctx: Context = {
     event: opts.event,
     repository: opts.repository,
+    actor: opts.actor,
     vars: opts.vars ?? {},
     secrets: opts.secrets ?? {},
     onSecretRead: opts.onSecretRead,
@@ -312,6 +318,7 @@ async function runJob(
       GITHUB_REF: ctx.event.ref,
       GITHUB_SHA: ctx.event.sha,
       GITHUB_REPOSITORY: ctx.repository,
+      GITHUB_ACTOR: ctx.actor ?? ctx.repository.split("/")[0]!,
       GITHUB_WORKFLOW: String(workflow.name ?? file),
       GITHUB_JOB: id,
       GITHUB_WORKSPACE: opts.workspace,

@@ -10,7 +10,7 @@ import { renderOptInJob } from "../../deploy/opt-in-job.ts";
 import { parseYamlDocs, type K8sObject } from "./render.ts";
 
 const TAG = "sha-535bf267131c58c223a3577c770fe4bb1a4b9528";
-const IMAGE = "noncelogicci.azurecr.io/corpus-ranker";
+const IMAGE = "ghcr.io/noncelogic/corpus-ranker";
 
 interface Container {
   name: string;

@@ -15,6 +15,33 @@ import { s3ObjectStore, type ObjectStore } from "./storage/object-store.ts";
 
 export { loadConfig, type RankerConfig };
 
+/**
+ * One structured usage record, emitted after each handled API request so an
+ * operator can account for what is using the service and under which identity.
+ * It names the principal (from the request's API key, when it carries a valid
+ * one — resolved even on routes that do not themselves require a key, so a
+ * keyed caller is always attributable), the operation, the HTTP method and
+ * status, the time, and the wall-clock latency. It never carries a key value,
+ * a request body or any request secret.
+ */
+export interface UsageRecord {
+  /** ISO-8601 time the request was accounted (the server clock). */
+  time: string;
+  /** The principal whose API key the request carried, or null when it carried none valid. */
+  principal: string | null;
+  /** The contract operationId the request matched (e.g. get_top_n), or "unmatched". */
+  operation: string;
+  /** The request method. */
+  method: string;
+  /** The response status. */
+  status: number;
+  /** Wall-clock time to handle the request, in milliseconds. */
+  latency_ms: number;
+}
+
+/** The default usage sink: one JSON object per line on stdout (never a key or body). */
+const defaultUsageLog = (record: UsageRecord): void => console.log(JSON.stringify({ event: "api_request", ...record }));
+
 export interface ServerDeps {
   /** The ranker database (default: a pooled in-process client for config.databaseUrl, closed with the server). */
   db?: Db;
@@ -24,10 +51,27 @@ export interface ServerDeps {
   store?: ObjectStore;
   /** Bound on each readiness check of GET /readyz (default DEFAULT_READINESS_TIMEOUT_MS). */
   readinessTimeoutMs?: number;
+  /** Sink for per-request usage records (default: a JSON line per request on stdout). */
+  usageLog?: (record: UsageRecord) => void;
 }
 
 const ORIGINALS = /^\/v1\/corpora\/([^/?#]+)\/originals$/;
 const POLICY_VERSION = /^\/v1\/policies\/([^/?#]+)\/versions\/([^/?#]+)$/;
+
+/**
+ * The contract operationId a (method, path) matches, for the usage record, or
+ * null for the liveness/readiness probes (not accounted as API usage, so
+ * kubelet probes do not drown the record). An otherwise-unmatched request
+ * (a 404) is accounted as "unmatched" — the raw path is never logged.
+ */
+function operationOf(method: string, path: string): string | null {
+  if (method === "GET" && (path === "/healthz" || path === "/readyz")) return null;
+  if (method === "POST" && ORIGINALS.test(path)) return "capture";
+  if (method === "GET" && POLICY_VERSION.test(path)) return "get_policy";
+  if (method === "POST" && path === "/v1/scores") return "score";
+  if (method === "POST" && path === "/v1/top-n") return "get_top_n";
+  return "unmatched";
+}
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -49,6 +93,7 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
   const now = deps.now ?? (() => new Date());
   const store = deps.store ?? s3ObjectStore(config.objectStore);
   const apiKeys = config.apiKeys ?? new Map<string, string>();
+  const usageLog = deps.usageLog ?? defaultUsageLog;
 
   const route = async (req: IncomingMessage): Promise<ApiResponse> => {
     const path = new URL(req.url ?? "/", "http://ranker").pathname;
@@ -88,6 +133,9 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
   };
 
   const server = createHttpServer((req, res) => {
+    const startedAt = process.hrtime.bigint();
+    const method = req.method ?? "";
+    const path = new URL(req.url ?? "/", "http://ranker").pathname;
     route(req)
       .catch((err: unknown) => {
         console.error(err);
@@ -96,6 +144,22 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
       .then(({ status, body }) => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
+        // Account the request. The principal is resolved from the API key the
+        // request carried (if valid) even on routes that do not require one, so
+        // a keyed caller is attributable; a refusal here names no key. Probes
+        // (operation null) are not accounted.
+        const operation = operationOf(method, path);
+        if (operation !== null) {
+          const auth = authenticate(req.headers, apiKeys);
+          usageLog({
+            time: now().toISOString(),
+            principal: "principal" in auth ? auth.principal : null,
+            operation,
+            method,
+            status,
+            latency_ms: Number(process.hrtime.bigint() - startedAt) / 1e6,
+          });
+        }
       });
   });
   if (owned) server.on("close", () => void owned.end());

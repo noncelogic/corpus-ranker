@@ -7,9 +7,9 @@
 // its policy are recorded in devops/openbao/ beside corpus-ranker-minio-provision.
 //
 // The authorised set follows CR-D1-DEC-PRINCIPALS and Rule:
-// policies/placement-defaults.yaml#service_access: at the first deployment only
-// the owner's principal, `joe`, gets a key; the agent principals get theirs in a
-// later routine decision; Juno gets no new keys.
+// policies/placement-defaults.yaml#service_access: per the 2026-12-11 owner
+// decision `joe`, `juno` and `harness` each get a full-scope key; the other
+// agent principals get theirs in a later routine decision.
 //
 // The policy is the CR-M3-DEC-KEYGEN-GRANT default: create (a write the path
 // does not yet hold) and read (to see that a key set is already there) on the
@@ -29,7 +29,7 @@ const JOB = "ranker-api-keys-generate";
 const ROLE = "corpus-ranker-api-keys";
 const KV_MOUNT = "kv";
 const KV_PATH = "corpus-ranker/api-keys";
-const AUTHORISED = ["joe"];
+const AUTHORISED = ["harness", "joe", "juno"];
 const KEY = /^[0-9a-f]{64}$/;
 const WAVE = "argocd.argoproj.io/sync-wave";
 const openbaoDir = resolve(repoRoot, "devops", "openbao");
@@ -249,13 +249,14 @@ test("run against OpenBao with the corpus-ranker-api-keys policy alone, the Job 
   assert.equal(after.metadata.version, 1, "a re-sync writes no new version");
   for (const key of Object.values(keys)) assert.ok(!second.output.includes(key), "a re-sync printed an API key");
 
-  // A key set someone else wrote (say, an earlier hand run) is kept as is too.
+  // A key set someone else wrote (say, an earlier hand run) is kept as is too,
+  // as long as it already holds every authorised principal.
   root("kv", "metadata", "delete", "-mount=kv", KV_PATH);
-  root("kv", "put", "-mount=kv", KV_PATH, "joe=existing-key");
+  root("kv", "put", "-mount=kv", KV_PATH, ...AUTHORISED.map((p) => `${p}=existing-${p}`));
   const kept = runJob();
   assert.equal(kept.code, 0, kept.output);
-  assert.ok(!kept.output.includes("existing-key"), "the Job printed an API key");
-  assert.equal(root("kv", "get", "-mount=kv", "-field=joe", KV_PATH).trim(), "existing-key");
+  assert.ok(!kept.output.includes("existing-joe"), "the Job printed an API key");
+  assert.equal(root("kv", "get", "-mount=kv", "-field=joe", KV_PATH).trim(), "existing-joe");
 
   // A key set missing an authorised principal is not silently patched; the sync fails loudly.
   root("kv", "metadata", "delete", "-mount=kv", KV_PATH);
@@ -278,7 +279,7 @@ test("a successful key-generation run prints no key material on stdout or stderr
 
   const fresh = runJob();
   assert.equal(fresh.code, 0, fresh.output);
-  assert.match(fresh.stdout, /wrote 1 API keys/);
+  assert.match(fresh.stdout, /wrote 3 API keys/);
   const keys = JSON.parse(root("kv", "get", "-format=json", "-mount=kv", KV_PATH)).data.data as Record<string, string>;
   assert.deepEqual(Object.keys(keys).sort(), AUTHORISED);
 

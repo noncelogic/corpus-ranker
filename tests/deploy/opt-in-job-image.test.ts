@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { deployDir, parseYamlDocs, repoRoot, type K8sObject } from "./render.ts";
 
-const IMAGE = "noncelogicci.azurecr.io/corpus-ranker";
+const IMAGE = "ghcr.io/noncelogic/corpus-ranker";
 const SCRIPT = resolve(deployDir, "opt-in-job.ts");
 const TAG = "sha-535bf267131c58c223a3577c770fe4bb1a4b9528";
 

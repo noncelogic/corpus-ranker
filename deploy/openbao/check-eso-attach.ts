@@ -7,7 +7,7 @@
 //
 // With no argument it reads devops/openbao/kubernetes-roles/eso-obs.attach.json;
 // given another eso-obs attach manifest beside it, it checks that one instead
-// (eso-obs.acr-pull.attach.json: the ACR pull grant, CR-M3-D2-ACRPULL-READBACK).
+// (eso-obs.ghcr-pull.attach.json: the GHCR pull grant, CR-M3-D2-GHCRPULL-READBACK).
 // Any other argument is a usage error. An attach manifest declares an add-only
 // attachment: each policy it names (add_token_policies, each with its file in
 // devops/openbao/policies/) is attached to the Kubernetes auth role it names

@@ -6,8 +6,8 @@
 //   node deploy/openbao/attach-eso.ts [devops/openbao/kubernetes-roles/eso-obs[.<name>].attach.json]
 //
 // With no argument it applies devops/openbao/kubernetes-roles/eso-obs.attach.json;
-// given another eso-obs attach manifest beside it (eso-obs.acr-pull.attach.json,
-// the ACR pull grant), it applies that one the same way. Any other argument is
+// given another eso-obs attach manifest beside it (eso-obs.ghcr-pull.attach.json,
+// the GHCR pull grant), it applies that one the same way. Any other argument is
 // a usage error.
 //
 // The manifest names the auth mount, the role (eso-obs on mount kubernetes) and the policies to add, each with

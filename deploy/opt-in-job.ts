@@ -12,7 +12,7 @@
 //   skills-import   deploy/skills-import/job.yaml (Job ranker-skills-import)
 //
 // .github/workflows/publish.yml pushes only
-// noncelogicci.azurecr.io/corpus-ranker:sha-<commit>, never a moving tag
+// ghcr.io/noncelogic/corpus-ranker:sha-<commit>, never a moving tag
 // (:latest, :main), and the estate Argo Application's kustomize images pin
 // reaches only what Argo renders. So the manifests name the ranker image
 // untagged and this is the one documented way to apply them: it requires the
@@ -32,7 +32,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const IMAGE = "noncelogicci.azurecr.io/corpus-ranker";
+export const IMAGE = "ghcr.io/noncelogic/corpus-ranker";
 export const NAMESPACE = "corpus-ranker";
 const TAG = /^sha-[0-9a-f]{40}$/;
 const deployDir = dirname(fileURLToPath(import.meta.url));

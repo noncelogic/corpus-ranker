@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Read back which ranker image the estate runs and check it is the pinned
-// estate-registry image (deploy step CRANK-212, INTENTS I21 ACR move):
+// GHCR image (deploy step CRANK-212; CRANK-382, container images re-homed to
+// GitHub Container Registry after the Azure registry was deleted):
 //
-//   node deploy/acr/check-image-pull.ts
+//   node deploy/ghcr/check-image-pull.ts
 //
 // It reads, through kubectl, the corpus-ranker Argo CD Application (namespace
 // argocd) and the pods of the API Rollout (ranker-api) and of the migration
@@ -10,12 +11,13 @@
 // template label app.kubernetes.io/name, and checks:
 //
 //   - the Application's kustomize source has exactly one image entry, and it
-//     pins noncelogicci.azurecr.io/corpus-ranker to a sha-<commit> tag (the
+//     pins ghcr.io/noncelogic/corpus-ranker to a sha-<commit> tag (the
 //     tag .github/workflows/publish.yml pushes), either as
 //     `<image>:sha-<commit>` or `<image>=<image>:sha-<commit>`; an override to
-//     another registry (the ghcr.io bridge) or a moving tag is a mismatch;
-//   - the Application carries no kustomize patch on an ExternalSecret (the
-//     ranker-ghcr-pull bridge patch): deploy/ names its own ACR pull Secret,
+//     another registry (the dead noncelogicci.azurecr.io bridge) or a moving
+//     tag is a mismatch;
+//   - the Application carries no kustomize patch on an ExternalSecret (the old
+//     ranker-acr-pull bridge patch): deploy/ names its own GHCR pull Secret,
 //     ranker-registry-pull, so no patch is needed;
 //   - every API and migration pod ran that pinned image: the ranker container
 //     (api; the migrations init container) and any other container naming a
@@ -46,7 +48,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const REGISTRY_IMAGE = "noncelogicci.azurecr.io/corpus-ranker";
+export const REGISTRY_IMAGE = "ghcr.io/noncelogic/corpus-ranker";
 export const APP = { name: "corpus-ranker", namespace: "argocd" };
 const NAMESPACE = "corpus-ranker";
 /** Each checked workload: its pods' label value and the container that runs the ranker image. */
@@ -137,7 +139,7 @@ function checkApplication(app: Record<string, any>, mismatches: string[]): strin
     if (!targetsKind && !inText) continue;
     const textName = /^\s*name:\s*["']?([\w.-]+)/m.exec(p.text)?.[1];
     const target = `ExternalSecret${p.target?.name ? `/${p.target.name}` : textName ? `/${textName}` : ""}`;
-    const bridge = /ranker-ghcr-pull|ghcr-pull/.test(p.text) ? " (the ranker-ghcr-pull bridge)" : "";
+    const bridge = /ranker-acr-pull|acr-pull/.test(p.text) ? " (the ranker-acr-pull bridge)" : "";
     mismatches.push(`${at}: carries a patch on ${target}${bridge}; deploy/ names its own pull Secret, so delete it`);
   }
   return pinned;
@@ -276,7 +278,7 @@ export function checkImagePull(app: unknown, podLists: Readonly<Record<string, u
 
 function main(argv: string[]): number {
   if (argv.length > 0) {
-    process.stderr.write("usage: node deploy/acr/check-image-pull.ts\n");
+    process.stderr.write("usage: node deploy/ghcr/check-image-pull.ts\n");
     return 2;
   }
   let result: ImagePullResult;

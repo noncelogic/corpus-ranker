@@ -40,7 +40,7 @@ spec:
         - name: ranker-registry-pull
       initContainers:
         - name: verify
-          image: noncelogicci.azurecr.io/corpus-ranker
+          image: ghcr.io/noncelogic/corpus-ranker
           command: ["sh", "-c", "cd /import && sha256sum -c SHA256SUMS"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -59,7 +59,7 @@ spec:
               readOnly: true
       containers:
         - name: import
-          image: noncelogicci.azurecr.io/corpus-ranker
+          image: ghcr.io/noncelogic/corpus-ranker
           command: ["node", "dist/import/skills-import.js"]
           env:
             - name: RANKER_IMPORT_DIR

@@ -17,6 +17,7 @@ import { removePsqlFromPath } from "../db/no-psql.ts";
 
 const CORPUS = "cr_corpus_papers01";
 const SERVICE = { user: "ranker_svc", password: "svc-local-only" };
+const KEY = "capture-test-key-local-only";
 const NOW = "2026-11-16T09:00:00.000Z";
 const contracts = loadContracts();
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -45,7 +46,10 @@ before(
     // The service image has no psql; neither does this test process.
     removePsqlFromPath();
     // The default database and object store wiring, pointed at the replica.
-    const config = loadConfig({ RANKER_S3_ENDPOINT: db.minioEndpoint, RANKER_DATABASE_URL: db.databaseUrl(SERVICE) });
+    const config = {
+      ...loadConfig({ RANKER_S3_ENDPOINT: db.minioEndpoint, RANKER_DATABASE_URL: db.databaseUrl(SERVICE) }),
+      apiKeys: new Map([["joe", KEY]]),
+    };
     store = s3ObjectStore(config.objectStore);
 
     // A source the service fetches source_url captures from.
@@ -71,7 +75,7 @@ before(
 function capture(body: unknown, corpus = CORPUS): Promise<Response> {
   return fetch(`${base}/v1/corpora/${corpus}/originals`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", authorization: `Bearer ${KEY}` },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }

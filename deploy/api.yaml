@@ -16,7 +16,9 @@
 # (ranker-api-preview); the Rollout switches the active Service (ranker-api,
 # the one clients call) to it only once every new pod is Ready, which is when
 # its readiness probe GET /readyz answers 200: the database and the object
-# store both answer it (src/api/readiness.ts). Auto-promotion has no timer and
+# store both answer it (src/api/readiness.ts). /healthz and /readyz stay
+# unauthenticated; every /v1 route requires an API key, so promotion does
+# not depend on a key. Auto-promotion has no timer and
 # no partial preview, so an unready revision is never promoted and the old
 # one keeps serving. Liveness (/healthz) is independent of both dependencies,
 # so an outage takes pods out of service without restarting them.

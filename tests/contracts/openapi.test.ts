@@ -40,6 +40,15 @@ function operations(): Operation[] {
   return out;
 }
 
+test("every operation requires a per-principal API key", () => {
+  assert.deepEqual(doc.security, [{ apiKey: [] }], "the document requires the apiKey scheme");
+  for (const { op } of operations()) {
+    if (op.security !== undefined) {
+      assert.deepEqual(op.security, [{ apiKey: [] }], `${op.operationId} must not drop the API key requirement`);
+    }
+  }
+});
+
 test("openapi document is OpenAPI 3.1 at the frozen schema version", () => {
   assert.match(doc.openapi, /^3\.1\.\d+$/);
   assert.equal(`v${String(doc.info.version).split(".")[0]}`, SCHEMA_VERSION);

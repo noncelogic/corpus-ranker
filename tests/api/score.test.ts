@@ -16,6 +16,7 @@ const CORPUS = "cr_corpus_papers01";
 const ITEM = "cr_item_p0001";
 const NOW = "2026-11-16T09:00:00.000Z";
 const SERVICE = { user: "ranker_svc", password: "svc-local-only" };
+const KEY = "score-test-key-local-only";
 const contracts = loadContracts();
 const ERROR = `${openapiUri()}#/components/schemas/Error`;
 const RESPONSE = `${openapiUri()}#/components/schemas/ScoreResponse`;
@@ -46,7 +47,10 @@ before(
     removePsqlFromPath();
     // The service runs as the app role through its default in-process
     // database client; prove the role's grants suffice.
-    const server = createServer(loadConfig({ RANKER_DATABASE_URL: db.databaseUrl(SERVICE) }), { now: () => new Date(NOW) });
+    const server = createServer(
+      { ...loadConfig({ RANKER_DATABASE_URL: db.databaseUrl(SERVICE) }), apiKeys: new Map([["joe", KEY]]) },
+      { now: () => new Date(NOW) },
+    );
     await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
     cleanups.push(() => new Promise((ok) => server.close(ok)));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -57,7 +61,7 @@ before(
 function score(body: unknown): Promise<Response> {
   return fetch(`${base}/v1/scores`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", authorization: `Bearer ${KEY}` },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }

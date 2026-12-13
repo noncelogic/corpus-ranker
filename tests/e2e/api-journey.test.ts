@@ -109,8 +109,11 @@ test("an authenticated reader gets a ready ranker with a contract-valid policy a
     for (const name of Object.keys(entry.dimension_values)) assert.ok(dimensions.has(name), `${entry.item_id}: dimension ${name} is in the policy`);
   }
 
-  // 4. The key is what authorises the policy read: the same read without it is refused.
+  // 4. The key is what authorises the reads: the same calls without it are refused.
   const anonymous = await read(base, "GET", policyPath);
   assert.equal(anonymous.status, 401, `get_policy without a key: ${JSON.stringify(anonymous.body)}`);
   assertContractValid(anonymous, "/v1/policies/{policy_id}/versions/{version}", "get", "get_policy without a key");
+  const anonymousTop = await read(base, "POST", "/v1/top-n", { body: { view_id: viewId } });
+  assert.equal(anonymousTop.status, 401, `get_top_n without a key: ${JSON.stringify(anonymousTop.body)}`);
+  assertContractValid(anonymousTop, "/v1/top-n", "post", "get_top_n without a key");
 });

@@ -25,6 +25,9 @@ npm start              # run it; GET /healthz answers {"status":"ok","service":"
                        # it refuses to start without RANKER_API_KEYS_DIR (one file per
                        # principal holding its API key) and RANKER_S3_ACCESS_KEY_ID /
                        # RANKER_S3_SECRET_ACCESS_KEY
+                       # every /v1 route requires Authorization: Bearer <key>;
+                       # /healthz and /readyz do not. POST /v1/corpora/{id}/papers
+                       # ingests papers (contracts/README.md).
 npm run typecheck      # tsc, strict
 npm run lint           # tsc with unused-code checks
 npm test               # full suite (node:test) except tests/e2e; needs Docker for the replica test

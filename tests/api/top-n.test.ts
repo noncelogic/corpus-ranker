@@ -23,6 +23,7 @@ import { removePsqlFromPath } from "../db/no-psql.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const NOW = "2026-11-16T09:00:00.000Z";
 const SERVICE = { user: "ranker_svc", password: "svc-local-only" };
+const KEY = "topn-test-key-local-only";
 const PAPERS = "cr_corpus_papers01";
 const TOY = "cr_corpus_toy01";
 const contracts = loadContracts();
@@ -122,7 +123,10 @@ before(
     removePsqlFromPath();
     // The service runs as the app role through its default in-process
     // database client; prove the role's grants suffice.
-    const server = createServer(loadConfig({ RANKER_DATABASE_URL: db.databaseUrl(SERVICE) }), { now: () => new Date(NOW) });
+    const server = createServer(
+      { ...loadConfig({ RANKER_DATABASE_URL: db.databaseUrl(SERVICE) }), apiKeys: new Map([["joe", KEY]]) },
+      { now: () => new Date(NOW) },
+    );
     await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
     cleanups.push(() => new Promise((ok) => server.close(ok)));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -133,7 +137,7 @@ before(
 async function topN(body: unknown): Promise<{ status: number; body: any }> {
   const res = await fetch(`${base}/v1/top-n`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", authorization: `Bearer ${KEY}` },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };

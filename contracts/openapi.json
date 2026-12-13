@@ -3,12 +3,17 @@
   "info": {
     "title": "Corpus Ranker API",
     "version": "1.0.0",
-    "description": "REST binding of the SPEC A3 operations (TECH-STACK §1). operationId is the SPEC A3 operation name; the MCP adapter maps tools 1:1 onto these. Domain objects are the versioned SPEC A2 JSON Schemas under schemas/v1/. Every write carries the acting agent identity; per-agent, per-operation scopes are enforced by the service."
+    "description": "REST binding of the SPEC A3 operations (TECH-STACK §1). operationId is the SPEC A3 operation name; the MCP adapter maps tools 1:1 onto these. Domain objects are the versioned SPEC A2 JSON Schemas under schemas/v1/. Every operation requires a per-principal API key (security scheme apiKey), sent as Authorization: Bearer. The authenticated principal is the identity ingest_paper records on the Original. A valid key may call any operation; finer per-operation scopes are not stored."
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "servers": [
     {
       "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "apiKey": []
     }
   ],
   "paths": {
@@ -82,8 +87,160 @@
           "400": {
             "$ref": "#/components/responses/400"
           },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
           "403": {
             "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
+    },
+    "/v1/corpora/{corpus_id}/papers": {
+      "post": {
+        "operationId": "ingest_paper",
+        "summary": "Create or update paper Items, idempotent on arXiv id. Stores an Original recorded by the authenticated principal. Unscored unless a score payload is accepted.",
+        "description": "Accepts up to 100 papers. Each paper is applied in order, in its own transaction. The Item id is the JSONL importer's id for that corpus and normalised arXiv id (version suffix stripped), so a paper already imported is updated rather than duplicated. An existing Item is also matched on identity_keys.arxiv_id, or on identity_keys.url when that url does not belong to a different arXiv id. Rows with identity key publication_version are not matched. recorded_by on the Original is the API key's principal, not a request field. Omitted canonical fields are left as stored; the Original is this submission. Without score the Item is unscored and does not appear in get_top_n. With score, the payload is checked by the same rules as the score operation (the cited policy version must belong to this corpus and must allow the scorer). Empty dimension evidence is filled with the stored Original. An identical score is one Score event. A rejected paper writes nothing, including when its score is rejected. HTTP 200 means the batch was processed; read each result's outcome.",
+        "parameters": [
+          {
+            "name": "corpus_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestPapersRequest"
+              },
+              "examples": {
+                "with_score": {
+                  "summary": "One judged paper. Empty evidence is filled with the stored Original.",
+                  "value": {
+                    "papers": [
+                      {
+                        "arxiv_id": "2611.01234",
+                        "title": "Context Management for Long-Horizon Agents",
+                        "authors": ["A. Author", "B. Author"],
+                        "abstract": "Proposes a hierarchical memory for agent context.",
+                        "venue": "arXiv",
+                        "published": "2026-11-03",
+                        "categories": ["cs.AI", "cs.CL"],
+                        "url": "https://arxiv.org/abs/2611.01234",
+                        "source": {
+                          "source_kind": "api",
+                          "source": "agent:research-digest"
+                        },
+                        "score": {
+                          "policy_id": "cr_pol_paper",
+                          "policy_version": 1,
+                          "dimension_scores": [
+                            {
+                              "dimension": "Relevance",
+                              "value": 5,
+                              "reason": "Directly on agent context.",
+                              "evidence": []
+                            },
+                            {
+                              "dimension": "Technical Merit",
+                              "value": 4,
+                              "reason": "Careful ablations.",
+                              "evidence": []
+                            }
+                          ],
+                          "scorer": {
+                            "identity": "program:paper-judge",
+                            "model": "claude-opus-5-5"
+                          },
+                          "source_blind": false,
+                          "scored_at": "2026-12-13T12:00:00Z"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "unscored_batch": {
+                  "summary": "Papers stored unscored. get_top_n does not list them until a score exists.",
+                  "value": {
+                    "papers": [
+                      {
+                        "arxiv_id": "https://arxiv.org/abs/2611.02345v2",
+                        "title": "Rubric-Guided Judging of Research Papers",
+                        "authors": ["C. Author"],
+                        "published": "2026-11-04",
+                        "source": {
+                          "source_kind": "feed",
+                          "source": "https://export.arxiv.org/rss/cs.CL"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The batch was processed. Inspect each result. outcome rejected means that paper was not written. HTTP 200 does not mean every paper was stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestPapersResponse"
+                },
+                "examples": {
+                  "created": {
+                    "value": {
+                      "results": [
+                        {
+                          "arxiv_id": "2611.01234",
+                          "outcome": "created",
+                          "item_id": "cr_item_p0001",
+                          "original_id": "cr_orig_a1b2c3",
+                          "original_created": true,
+                          "submitted_by": "juno",
+                          "score_event_id": "cr_score_s0001",
+                          "error": null
+                        }
+                      ]
+                    }
+                  },
+                  "rejected": {
+                    "value": {
+                      "results": [
+                        {
+                          "arxiv_id": "not-an-id",
+                          "outcome": "rejected",
+                          "item_id": null,
+                          "original_id": null,
+                          "original_created": false,
+                          "submitted_by": "juno",
+                          "score_event_id": null,
+                          "error": {
+                            "error": "invalid_arxiv_id",
+                            "message": "arxiv_id not-an-id is not an arXiv id"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
           },
           "404": {
             "$ref": "#/components/responses/404"
@@ -280,6 +437,9 @@
           "400": {
             "$ref": "#/components/responses/400"
           },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
           "403": {
             "$ref": "#/components/responses/403"
           },
@@ -441,7 +601,7 @@
     "/v1/top-n": {
       "post": {
         "operationId": "get_top_n",
-        "summary": "Ordered top-N entries, small enough to hand a model as pre-digested context.",
+        "summary": "Ordered top-N entries, small enough to hand a model as pre-digested context. Unscored items are not listed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -496,6 +656,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
           },
           "403": {
             "$ref": "#/components/responses/403"
@@ -593,6 +756,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
           "403": {
             "$ref": "#/components/responses/403"
           },
@@ -605,12 +771,7 @@
     "/v1/policies/{policy_id}/versions/{version}": {
       "get": {
         "operationId": "get_policy",
-        "summary": "One stored Policy version as plain data (SPEC A2.6), read from the store. Requires an API key.",
-        "security": [
-          {
-            "apiKey": []
-          }
-        ],
+        "summary": "One stored Policy version as plain data (SPEC A2.6), read from the store.",
         "parameters": [
           {
             "name": "policy_id",
@@ -1342,6 +1503,119 @@
         "properties": {
           "score_event_id": {
             "$ref": "schemas/v1/common.schema.json#/$defs/score_event_id"
+          }
+        }
+      },
+      "IngestPaper": {
+        "type": "object",
+        "description": "One paper submission. arxiv_id accepts a bare id, an arXiv: prefix, or an arxiv.org abs/pdf URL; the version suffix is not part of the identity. url defaults to https://arxiv.org/abs/{id} when omitted and no Item already has one. venue defaults to arXiv.",
+        "required": ["arxiv_id", "title", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "arxiv_id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "authors": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "abstract": { "type": "string" },
+          "venue": { "type": "string", "minLength": 1 },
+          "published": { "type": "string", "minLength": 1 },
+          "categories": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "url": { "type": "string", "minLength": 1 },
+          "doi": { "type": "string", "minLength": 1 },
+          "source": {
+            "type": "object",
+            "required": ["source_kind", "source"],
+            "additionalProperties": false,
+            "properties": {
+              "source_kind": {
+                "type": "string",
+                "enum": ["url", "feed", "inbox", "upload", "api"]
+              },
+              "source": { "$ref": "schemas/v1/common.schema.json#/$defs/non_empty_string" }
+            }
+          },
+          "score": { "$ref": "#/components/schemas/IngestPaperScore" }
+        }
+      },
+      "IngestPaperScore": {
+        "type": "object",
+        "description": "Optional score recorded with the paper. Same fields as ScoreRequest except item_id, which is the ingested Item. Checked against the cited policy version, which must belong to the corpus in the path.",
+        "required": ["policy_id", "policy_version", "dimension_scores", "scorer", "source_blind"],
+        "additionalProperties": false,
+        "properties": {
+          "policy_id": { "$ref": "schemas/v1/common.schema.json#/$defs/policy_id" },
+          "policy_version": { "$ref": "schemas/v1/common.schema.json#/$defs/policy_version" },
+          "dimension_scores": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "schemas/v1/score-event.schema.json#/$defs/dimension_score" }
+          },
+          "scorer": { "$ref": "schemas/v1/score-event.schema.json#/$defs/scorer" },
+          "source_blind": { "type": "boolean" },
+          "scored_at": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/timestamp",
+            "description": "When the score was made. Must not be in the future. Omitted, the score is dated when it is recorded, and a retry is a new Score event."
+          }
+        }
+      },
+      "IngestPapersRequest": {
+        "type": "object",
+        "required": ["papers"],
+        "additionalProperties": false,
+        "properties": {
+          "papers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": { "$ref": "#/components/schemas/IngestPaper" }
+          }
+        }
+      },
+      "IngestPaperResult": {
+        "type": "object",
+        "required": ["arxiv_id", "outcome", "item_id", "original_id", "original_created", "submitted_by", "score_event_id", "error"],
+        "additionalProperties": false,
+        "properties": {
+          "arxiv_id": { "type": "string", "minLength": 1 },
+          "outcome": { "type": "string", "enum": ["created", "updated", "unchanged", "rejected"] },
+          "item_id": {
+            "type": ["string", "null"],
+            "pattern": "^cr_item_[A-Za-z0-9]+$"
+          },
+          "original_id": {
+            "type": ["string", "null"],
+            "pattern": "^cr_orig_[A-Za-z0-9]+$"
+          },
+          "original_created": { "type": "boolean" },
+          "submitted_by": { "$ref": "schemas/v1/common.schema.json#/$defs/agent_identity" },
+          "score_event_id": {
+            "type": ["string", "null"],
+            "pattern": "^cr_score_[A-Za-z0-9]+$"
+          },
+          "error": {
+            "type": ["object", "null"],
+            "required": ["error", "message"],
+            "additionalProperties": false,
+            "properties": {
+              "error": { "type": "string", "minLength": 1 },
+              "message": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      },
+      "IngestPapersResponse": {
+        "type": "object",
+        "required": ["results"],
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/IngestPaperResult" }
           }
         }
       },

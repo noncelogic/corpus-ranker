@@ -1,10 +1,13 @@
 // Ranker service: an HTTP server exposing liveness (/healthz) and readiness
 // (/readyz) endpoints and the REST API
 // of the frozen contract (contracts/openapi.json, TECH-STACK §1), as it grows.
+// Every /v1 route requires a valid per-principal API key. The probes above
+// stay open so a kubelet can call them without one.
 import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { authenticate } from "./api/auth.ts";
 import { capture, type ApiResponse } from "./api/capture.ts";
+import { ingestPapers } from "./api/ingest.ts";
 import { explainItem } from "./api/item-explain.ts";
 import { getPolicy } from "./api/policy-read.ts";
 import { DEFAULT_READINESS_TIMEOUT_MS, readiness } from "./api/readiness.ts";
@@ -19,11 +22,10 @@ export { loadConfig, type RankerConfig };
 /**
  * One structured usage record, emitted after each handled API request so an
  * operator can account for what is using the service and under which identity.
- * It names the principal (from the request's API key, when it carries a valid
- * one — resolved even on routes that do not themselves require a key, so a
- * keyed caller is always attributable), the operation, the HTTP method and
- * status, the time, and the wall-clock latency. It never carries a key value,
- * a request body or any request secret.
+ * It names the principal (from the request's API key, when the request carries
+ * a valid one). A /v1 request without a valid key is refused and accounted
+ * with a null principal. It never carries a key value, a request body or any
+ * request secret.
  */
 export interface UsageRecord {
   /** ISO-8601 time the request was accounted (the server clock). */
@@ -57,6 +59,7 @@ export interface ServerDeps {
 }
 
 const ORIGINALS = /^\/v1\/corpora\/([^/?#]+)\/originals$/;
+const PAPERS = /^\/v1\/corpora\/([^/?#]+)\/papers$/;
 const POLICY_VERSION = /^\/v1\/policies\/([^/?#]+)\/versions\/([^/?#]+)$/;
 const ITEM_EXPLAIN = /^\/v1\/items\/([^/?#]+)\/explain$/;
 
@@ -69,6 +72,7 @@ const ITEM_EXPLAIN = /^\/v1\/items\/([^/?#]+)\/explain$/;
 function operationOf(method: string, path: string): string | null {
   if (method === "GET" && (path === "/healthz" || path === "/readyz")) return null;
   if (method === "POST" && ORIGINALS.test(path)) return "capture";
+  if (method === "POST" && PAPERS.test(path)) return "ingest_paper";
   if (method === "GET" && POLICY_VERSION.test(path)) return "get_policy";
   if (method === "GET" && ITEM_EXPLAIN.test(path)) return "explain_score";
   if (method === "POST" && path === "/v1/scores") return "score";
@@ -106,6 +110,17 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
     if (req.method === "GET" && path === "/readyz") {
       return readiness({ db, store, timeoutMs: deps.readinessTimeoutMs ?? DEFAULT_READINESS_TIMEOUT_MS });
     }
+    // Probes above are the only unauthenticated routes. Drain a refused body
+    // so a POST that fails the key check does not sit on the socket.
+    let principal: string | undefined;
+    if (path.startsWith("/v1/")) {
+      const auth = authenticate(req.headers, apiKeys);
+      if ("status" in auth) {
+        req.resume();
+        return auth;
+      }
+      principal = auth.principal;
+    }
     const originals = ORIGINALS.exec(path);
     if (originals && req.method === "POST") {
       let corpusId: string;
@@ -116,10 +131,19 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
       }
       return capture(corpusId, await readBody(req), { db, now, store });
     }
+    const papers = PAPERS.exec(path);
+    if (papers && req.method === "POST") {
+      let corpusId: string;
+      try {
+        corpusId = decodeURIComponent(papers[1]!);
+      } catch {
+        return { status: 400, body: { error: "invalid_corpus_id", message: "corpus_id is not valid percent-encoding" } };
+      }
+      if (principal === undefined) throw new Error("ingest_paper requires an authenticated principal");
+      return ingestPapers(corpusId, await readBody(req), principal, { db, now, store });
+    }
     const policyVersion = POLICY_VERSION.exec(path);
     if (policyVersion && req.method === "GET") {
-      const auth = authenticate(req.headers, apiKeys);
-      if ("status" in auth) return auth;
       let policyId: string;
       let version: string;
       try {
@@ -132,8 +156,6 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
     }
     const itemExplain = ITEM_EXPLAIN.exec(path);
     if (itemExplain && req.method === "GET") {
-      const auth = authenticate(req.headers, apiKeys);
-      if ("status" in auth) return auth;
       let itemId: string;
       try {
         itemId = decodeURIComponent(itemExplain[1]!);
@@ -160,10 +182,9 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
       .then(({ status, body }) => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
-        // Account the request. The principal is resolved from the API key the
-        // request carried (if valid) even on routes that do not require one, so
-        // a keyed caller is attributable; a refusal here names no key. Probes
-        // (operation null) are not accounted.
+        // Account the request. The principal is the API key's owner when the
+        // key is valid, and null when /v1 refused the request. A refusal names
+        // no key. Probes (operation null) are not accounted.
         const operation = operationOf(method, path);
         if (operation !== null) {
           const auth = authenticate(req.headers, apiKeys);

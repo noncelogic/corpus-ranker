@@ -1,8 +1,8 @@
 // CR usage-accounting acceptance: the server emits one structured usage record
 // per handled API request, naming the principal the request's API key resolves
-// to (even on routes that do not require a key, so a keyed caller is always
-// attributable), the operation, the method, the status, the time and the
-// wall-clock latency — and never a key value or a request body. The
+// to, the operation, the method, the status, the time and the wall-clock
+// latency — and never a key value or a request body. Every /v1 route requires
+// a valid key; a request without one is accounted with a null principal. The
 // liveness/readiness probes are not accounted, so kubelet probes do not drown
 // the record. These checks reach no database: every request answers from
 // validation or authentication before any query, over stub deps.
@@ -52,7 +52,7 @@ test("liveness and readiness probes are not accounted as API usage", async (t: T
   t.assert.deepEqual(records, [], "probes emit no usage record");
 });
 
-test("a keyed request is accounted to its principal even on a route that requires no key", async (t: TestContext) => {
+test("a keyed request is accounted to its principal", async (t: TestContext) => {
   records.length = 0;
   const res = await fetch(`${base}/v1/top-n`, { method: "POST", headers: authed, body: "{}" });
   t.assert.equal(res.status, 400); // {} fails the contract before any query
@@ -67,12 +67,33 @@ test("a keyed request is accounted to its principal even on a route that require
   t.assert.ok(Number.isFinite(rec!.latency_ms) && rec!.latency_ms >= 0);
 });
 
-test("an unkeyed request is accounted with a null principal", async (t: TestContext) => {
+test("an unkeyed /v1 request is refused and accounted with a null principal", async (t: TestContext) => {
   records.length = 0;
-  await fetch(`${base}/v1/top-n`, { method: "POST", body: "{}" });
+  const res = await fetch(`${base}/v1/top-n`, { method: "POST", body: "{}" });
+  t.assert.equal(res.status, 401);
   t.assert.equal(records.length, 1);
   t.assert.equal(records[0]!.principal, null);
   t.assert.equal(records[0]!.operation, "get_top_n");
+  t.assert.equal(records[0]!.status, 401);
+});
+
+test("paper ingest is accounted under ingest_paper and requires a key", async (t: TestContext) => {
+  records.length = 0;
+  const refused = await fetch(`${base}/v1/corpora/cr_corpus_papers/papers`, { method: "POST", body: "{}" });
+  t.assert.equal(refused.status, 401);
+  const keyed = await fetch(`${base}/v1/corpora/cr_corpus_papers/papers`, {
+    method: "POST",
+    headers: authed,
+    body: "{}",
+  });
+  t.assert.equal(keyed.status, 400, "a valid key reaches contract validation");
+  t.assert.deepEqual(
+    records.map((r) => [r.operation, r.principal, r.status]),
+    [
+      ["ingest_paper", null, 401],
+      ["ingest_paper", PRINCIPAL, 400],
+    ],
+  );
 });
 
 test("the key-required route stays enforced and is still accounted", async (t: TestContext) => {

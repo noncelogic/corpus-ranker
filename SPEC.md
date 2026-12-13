@@ -106,11 +106,12 @@ A saved, reproducible derivation — not a sort.
 
 ## A3. API surface
 
-Transport-neutral operation names; the concrete bindings are in TECH-STACK.md (REST + MCP over the same operations). Every write carries an agent identity; per-agent, per-operation access scopes apply (an intake agent can write Originals and cannot commit Classifications or Scores — scopes are data, enforced by the service).
+Transport-neutral operation names; the concrete bindings are in TECH-STACK.md (REST + MCP over the same operations). Every operation requires a valid per-principal API key (`Authorization: Bearer <key>`, TECH-STACK §9). Liveness and readiness probes are not operations and stay unauthenticated. A valid key may call any implemented operation: per-operation scopes are not stored, so the enforced gate is the key. The principal that key names is the identity `ingest_paper` records. Every write still carries an agent identity.
 
 | Operation | Inputs | Outputs / effect |
 |---|---|---|
 | `capture` | corpus_id, bytes or source URL, source provenance, captured_by | Original record (id + hash). Dedup check on hash: re-capture of identical bytes returns the existing Original. Raw only — never scores or classifies inline. |
+| `ingest_paper` | corpus_id, one or more papers (arxiv_id, title, authors, abstract, venue, published, categories, url, provenance source), optional score under a declared scorer | Item created or updated, idempotent on normalised arXiv id and on existing identity keys (arxiv_id, and url when it does not name a different arXiv id). The same Item id the JSONL importer derives. Original stored; `recorded_by` is the authenticated principal. Publication-version rows are left alone. |
 | `classify_propose` | item_id (or original_id), labels, rationale, confidence | Pending Classification |
 | `classify_commit` | classification_id, committed_by | Committed Classification; may set Item canonical fields; may create same_as merge (reversible) |
 | `score` | item_id, policy_id, policy_version, dimension scores + reasons + evidence, scorer identity, source_blind flag | Score event id. Rejects a policy version that is not the cited one. |
@@ -124,6 +125,8 @@ Transport-neutral operation names; the concrete bindings are in TECH-STACK.md (R
 | `supersede_item` | item_id, new_item_id or reason, type (fact replacement) | Old Item marked superseded; edges written; dependent views stale |
 | `tombstone` | original_id or item_id, reason, actor | Verified forgetting per A2.9 |
 | `export` | corpus_id (or all), format | The full portable bundle (§A5) |
+
+`ingest_paper` does not score by itself and does not queue a score. A paper with no `score` is stored unscored. `get_top_n` ranks live Score events only, so an unscored paper does not appear and does not change the order of papers that have scores. A caller that has already judged the paper may send a `score` (the `score` inputs, without `item_id`). It is appended under the cited policy version by the same rules as `score`, including that version's allowed scorers. A rejected score writes nothing for that paper, so the caller can resubmit without `score` to store it unscored. Repeating an identical score is one Score event. A different score appends a new event. There is no background scorer.
 
 ## A4. Policy objects in Ranker
 

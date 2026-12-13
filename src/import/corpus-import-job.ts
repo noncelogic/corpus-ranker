@@ -26,7 +26,8 @@
 //
 // Environment: RANKER_IMPORT_DIR (the export, /import in the Job),
 // RANKER_API_URL (the ranker-api Service), RANKER_API_KEY (the ranker-api-keys
-// Secret), RANKER_CORPUS_ID, RANKER_IMPORT_CAPTURED_BY (default agent:corpus-import),
+// Secret; required, because every /v1 route refuses a request without a valid
+// key), RANKER_CORPUS_ID, RANKER_IMPORT_CAPTURED_BY (default agent:corpus-import),
 // RANKER_IMPORT_DECLARED_SCORER (JSON scorer for records that name none).
 // tests/deploy/corpus-import-job.test.ts holds all of this.
 import { createHash } from "node:crypto";

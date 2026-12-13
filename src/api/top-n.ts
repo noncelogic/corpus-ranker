@@ -6,7 +6,9 @@
 // - { view_id }: the entries of a saved Ranked View, as saved.
 // - { corpus_id, policy_name, query, n }: a new Ranked View is derived from the
 //   stored Score events under the named Policy's latest version (the same
-//   ordering as `rank`), saved, and its top N entries returned.
+//   ordering as `rank`), saved, and its top N entries returned. Retracted
+//   scores and tombstoned items are left out. The policy's subject rule and
+//   recency decay, when it has them, are applied here at query time.
 //
 // The Top-N is a derived view: scoring is not ranking, so this never writes or
 // changes a Score event; the only rows it writes are the saved view's.
@@ -14,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { loadContracts, openapiUri, type SchemaRegistry } from "../contracts/index.ts";
 import type { Db, Queryable } from "../db/client.ts";
 import { KernelError, type DimensionScore, type Policy, type ScoreEvent } from "../kernel/index.ts";
-import { rankScores } from "../rank/ranked-view.ts";
+import { rankScores, type RankItemFacts } from "../rank/ranked-view.ts";
 import type { ApiResponse } from "./capture.ts";
 
 export interface TopNDeps {
@@ -147,7 +149,12 @@ async function derivedView(req: Extract<TopNRequest, { policy_name: string }>, d
   // The version's live Score events of active items in the corpus, in
   // recording order (what `rank` expects), with those items' title and summary.
   // $1 corpus id, $2 policy id, $3 policy version.
-  const [storedRow] = await deps.db.query<{ found: { scores: ScoreEvent[]; items: Record<string, { title: string; summary: string | null }> } }>(
+  const [storedRow] = await deps.db.query<{
+    found: {
+      scores: ScoreEvent[];
+      items: Record<string, { title: string; summary: string | null } & RankItemFacts>;
+    };
+  }>(
     `select json_build_object(
         'scores', coalesce((
           select json_agg(json_build_object(
@@ -159,11 +166,20 @@ async function derivedView(req: Extract<TopNRequest, { policy_name: string }>, d
             from score_events s join items i on i.id = s.item_id
            where s.policy_id = $2 and s.policy_version = $3
              and i.corpus_id = $1 and i.status = 'active'
-             and not exists (select 1 from score_retractions r where r.score_event_id = s.id)), '[]'),
+             and not exists (select 1 from score_retractions r where r.score_event_id = s.id)
+             and not exists (select 1 from tombstones t where t.target_id = i.id or i.id = any (t.tombstoned_item_ids))), '[]'),
         'items', coalesce((
-          select json_object_agg(i.id, json_build_object('title', i.title, 'summary', i.summary))
+          select json_object_agg(i.id, json_build_object(
+                   'title', i.title, 'summary', i.summary,
+                   'created_at', to_char(i.created_at at time zone 'UTC', ${ISO}),
+                   'published', i.canonical_fields->>'published',
+                   'subject_text', concat_ws(' ', i.title, i.summary, i.canonical_fields->>'abstract',
+                     i.canonical_fields->>'categories', i.canonical_fields->>'venue',
+                     (select string_agg(lbl, ' ') from classifications c, unnest(c.labels) as lbl
+                       where c.item_id = i.id and c.status = 'committed'))))
             from items i
            where i.corpus_id = $1 and i.status = 'active'
+             and not exists (select 1 from tombstones t where t.target_id = i.id or i.id = any (t.tombstoned_item_ids))
              and exists (select 1 from score_events s where s.item_id = i.id and s.policy_id = $2
                            and s.policy_version = $3)), '{}')) as found`,
     [req.corpus_id, policy.id, policy.version],
@@ -172,7 +188,14 @@ async function derivedView(req: Extract<TopNRequest, { policy_name: string }>, d
 
   let ranked;
   try {
-    ranked = rankScores(policy, stored.scores, (itemId) => itemId in stored.items, { corpus_id: req.corpus_id, n: req.n });
+    const now = deps.now().toISOString();
+    ranked = rankScores(policy, stored.scores, (itemId) => itemId in stored.items, {
+      corpus_id: req.corpus_id,
+      n: req.n,
+      query: req.query,
+      now,
+      itemFacts: (itemId) => stored.items[itemId],
+    });
   } catch (e) {
     if (!(e instanceof KernelError)) throw e;
     return error(400, e.code, e.message);

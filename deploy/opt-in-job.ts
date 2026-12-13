@@ -11,6 +11,7 @@
 //   daily-import    deploy/daily-import/job.yaml (Job ranker-daily-paper-import)
 //   skills-import   deploy/skills-import/job.yaml (Job ranker-skills-import)
 //   funding-import  deploy/funding-import/job.yaml (Job ranker-funding-import)
+//   paper-rescore   deploy/paper-rescore/job.yaml (Job ranker-paper-rescore)
 //
 // .github/workflows/publish.yml pushes only
 // ghcr.io/noncelogic/corpus-ranker:sha-<commit>, never a moving tag
@@ -46,6 +47,7 @@ export const JOBS: Record<string, { resource: string } | { component: string }> 
   "daily-import": { resource: "daily-import/job.yaml" },
   "skills-import": { resource: "skills-import/job.yaml" },
   "funding-import": { resource: "funding-import/job.yaml" },
+  "paper-rescore": { resource: "paper-rescore/job.yaml" },
 };
 
 class UsageError extends Error {}

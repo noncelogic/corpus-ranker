@@ -23,6 +23,7 @@ const db: Db = {
 const store: ObjectStore = {
   put: async () => {},
   get: async () => null,
+  delete: async () => {},
   uri: (key) => `s3://unused/${key}`,
   ping: async () => {},
 };
@@ -48,6 +49,8 @@ const routes: { name: string; method: string; path: string; body?: string; authe
   { name: "capture", method: "POST", path: "/v1/corpora/cr_corpus_papers/originals", body: "{}", authedStatus: 400 },
   { name: "ingest_paper", method: "POST", path: "/v1/corpora/cr_corpus_papers/papers", body: "{}", authedStatus: 400 },
   { name: "score", method: "POST", path: "/v1/scores", body: "{}", authedStatus: 400 },
+  { name: "retract_score", method: "POST", path: "/v1/scores/cr_score_missing/retract", body: "{}", authedStatus: 400 },
+  { name: "tombstone", method: "POST", path: "/v1/tombstones", body: "{}", authedStatus: 400 },
   { name: "get_top_n", method: "POST", path: "/v1/top-n", body: "{}", authedStatus: 400 },
   { name: "get_policy", method: "GET", path: "/v1/policies/cr_pol_paper/versions/1", authedStatus: 404 },
   { name: "explain_score", method: "GET", path: "/v1/items/cr_item_missing/explain?policy_id=cr_pol_paper", authedStatus: 404 },

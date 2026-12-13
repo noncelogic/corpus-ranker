@@ -11,7 +11,9 @@ import { ingestPapers } from "./api/ingest.ts";
 import { explainItem } from "./api/item-explain.ts";
 import { getPolicy } from "./api/policy-read.ts";
 import { DEFAULT_READINESS_TIMEOUT_MS, readiness } from "./api/readiness.ts";
+import { retractScore } from "./api/retract.ts";
 import { score } from "./api/score.ts";
+import { tombstone } from "./api/tombstone.ts";
 import { topN } from "./api/top-n.ts";
 import { BootConfigError, loadConfig, loadServiceConfig, type RankerConfig, type ServiceConfig } from "./config.ts";
 import { pgClient, type Db } from "./db/client.ts";
@@ -62,6 +64,7 @@ const ORIGINALS = /^\/v1\/corpora\/([^/?#]+)\/originals$/;
 const PAPERS = /^\/v1\/corpora\/([^/?#]+)\/papers$/;
 const POLICY_VERSION = /^\/v1\/policies\/([^/?#]+)\/versions\/([^/?#]+)$/;
 const ITEM_EXPLAIN = /^\/v1\/items\/([^/?#]+)\/explain$/;
+const RETRACT = /^\/v1\/scores\/([^/?#]+)\/retract$/;
 
 /**
  * The contract operationId a (method, path) matches, for the usage record, or
@@ -76,6 +79,8 @@ function operationOf(method: string, path: string): string | null {
   if (method === "GET" && POLICY_VERSION.test(path)) return "get_policy";
   if (method === "GET" && ITEM_EXPLAIN.test(path)) return "explain_score";
   if (method === "POST" && path === "/v1/scores") return "score";
+  if (method === "POST" && RETRACT.test(path)) return "retract_score";
+  if (method === "POST" && path === "/v1/tombstones") return "tombstone";
   if (method === "POST" && path === "/v1/top-n") return "get_top_n";
   return "unmatched";
 }
@@ -166,6 +171,21 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
       return explainItem(itemId, policyId, { db });
     }
     if (req.method === "POST" && path === "/v1/scores") return score(await readBody(req), { db, now });
+    const retract = RETRACT.exec(path);
+    if (retract && req.method === "POST") {
+      let scoreEventId: string;
+      try {
+        scoreEventId = decodeURIComponent(retract[1]!);
+      } catch {
+        return { status: 400, body: { error: "invalid_request", message: "path is not valid percent-encoding" } };
+      }
+      if (principal === undefined) throw new Error("retract_score requires an authenticated principal");
+      return retractScore(scoreEventId, await readBody(req), principal, { db, now });
+    }
+    if (req.method === "POST" && path === "/v1/tombstones") {
+      if (principal === undefined) throw new Error("tombstone requires an authenticated principal");
+      return tombstone(await readBody(req), principal, { db, now, store });
+    }
     if (req.method === "POST" && path === "/v1/top-n") return topN(await readBody(req), { db, now });
     return { status: 404, body: { error: "not_found", message: `${req.method} ${path}` } };
   };

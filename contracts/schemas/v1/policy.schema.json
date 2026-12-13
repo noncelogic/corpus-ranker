@@ -35,12 +35,32 @@
     },
     "composite_rule": {
       "type": "object",
-      "description": "How dimension scores combine into ranked order: data, not code.",
+      "description": "How dimension scores combine into ranked order: data, not code. Optional recency and subject rules are applied when a ranking is queried, not stored on the Score.",
       "required": ["method", "tie_breaks"],
       "additionalProperties": false,
       "properties": {
         "method": { "type": "string", "enum": ["weighted_sum", "weighted_mean"] },
-        "tie_breaks": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Dimension names or item fields, in priority order." }
+        "tie_breaks": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Dimension names or item fields (including recency), in priority order." },
+        "recency": {
+          "type": "object",
+          "description": "Query-time decay of the composite. Age is measured at ranking time from the chosen basis.",
+          "required": ["half_life_days"],
+          "additionalProperties": false,
+          "properties": {
+            "half_life_days": { "type": "number", "exclusiveMinimum": 0 },
+            "basis": { "type": "string", "enum": ["published", "created_at", "scored_at"], "description": "Which timestamp ages the item. Defaults to published, then created_at, then scored_at." }
+          }
+        },
+        "subject": {
+          "type": "object",
+          "description": "How the ranking query's subject is applied to title, summary, categories, abstract, venue and committed labels.",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "type": "string", "enum": ["filter", "boost"] },
+            "bonus": { "type": "number", "minimum": 0, "description": "Added to the composite before recency decay when mode is boost and the subject matches." }
+          }
+        }
       }
     },
     "created_by": { "$ref": "common.schema.json#/$defs/agent_identity" },

@@ -47,6 +47,7 @@ test("Juno backfill initializes an empty papers corpus and is safe to rerun", as
     async get(key: string) { return blobs.get(key) ?? null; },
     uri(key: string) { return `test:${key}`; },
     async ping() {},
+    async delete() {},
   };
   const expected = { records: 1, originals: 1, items: 1, scores: 1 };
   assert.deepEqual(await importHistoricalExport(dir, db, store), expected);
@@ -121,7 +122,7 @@ test("a score by juno:weekly-aggregation-triage under the published paper-rubric
   const fixture = await freshDatabase(t);
   const db = pgClient(fixture.databaseUrl());
   t.after(() => db.end());
-  const store = { async put() {}, async get() { return null; }, uri(key: string) { return `test:${key}`; }, async ping() {} };
+  const store = { async put() {}, async get() { return null; }, async delete() {}, uri(key: string) { return `test:${key}`; }, async ping() {} };
   // The history import publishes paper-rubric v1 into the store.
   await importHistoricalExport(dir, db, store);
   const itemId = fixture.psql("select id from items where corpus_id='cr_corpus_papers' limit 1");

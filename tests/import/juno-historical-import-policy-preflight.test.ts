@@ -35,6 +35,7 @@ function recordingStore() {
     async get() { return null; },
     uri(key: string) { return `test:${key}`; },
     async ping() {},
+    async delete() {},
   };
 }
 

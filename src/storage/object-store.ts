@@ -9,6 +9,11 @@ export interface ObjectStore {
   put(key: string, bytes: Buffer, mediaType: string): Promise<void>;
   /** Read back the object under `key`; null when absent. */
   get(key: string): Promise<Buffer | null>;
+  /**
+   * Destroy the object under `key`. Missing is success: verified forgetting
+   * may retry after the bytes are already gone.
+   */
+  delete(key: string): Promise<void>;
   /** The storage URI an Original records for `key`. */
   uri(key: string): string;
   /**
@@ -36,7 +41,7 @@ export function s3ObjectStore(opts: S3Options): ObjectStore {
 
   /** A signed request for `key` in the bucket, or for the bucket itself when `key` is undefined. */
   const request = async (
-    method: "PUT" | "GET" | "HEAD",
+    method: "PUT" | "GET" | "HEAD" | "DELETE",
     key: string | undefined,
     body?: Buffer,
     mediaType?: string,
@@ -86,6 +91,14 @@ export function s3ObjectStore(opts: S3Options): ObjectStore {
       }
       if (!res.ok) throw new Error(`object store GET ${key} failed: HTTP ${res.status} ${await res.text()}`);
       return Buffer.from(await res.arrayBuffer());
+    },
+    async delete(key) {
+      const res = await request("DELETE", key);
+      if (res.status === 404 || res.ok) {
+        await res.arrayBuffer();
+        return;
+      }
+      throw new Error(`object store DELETE ${key} failed: HTTP ${res.status} ${await res.text()}`);
     },
     uri: (key) => `s3://${opts.bucket}/${key}`,
     async ping(signal) {

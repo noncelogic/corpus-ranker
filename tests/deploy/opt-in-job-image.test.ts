@@ -24,6 +24,7 @@ const JOBS: Record<string, { name: string; containers: string[] }> = {
   "daily-import": { name: "ranker-daily-paper-import", containers: ["verify", "import"] },
   "skills-import": { name: "ranker-skills-import", containers: ["verify", "import"] },
   "funding-import": { name: "ranker-funding-import", containers: ["verify", "import"] },
+  "paper-rescore": { name: "ranker-paper-rescore", containers: ["rescore"] },
 };
 
 const run = (...args: string[]) =>

@@ -18,6 +18,16 @@ export interface PolicyDimension {
   judge_instructions: string;
 }
 
+export interface CompositeRule {
+  method: "weighted_sum" | "weighted_mean";
+  /** Dimension names or item fields, in priority order. `recency` is the item's published, created, or scored time. */
+  tie_breaks: string[];
+  /** Query-time decay. Absent on a version that does not decay. */
+  recency?: { half_life_days: number; basis?: "published" | "created_at" | "scored_at" };
+  /** How a ranking query's subject filters or boosts. Absent means the subject is recorded and not applied. */
+  subject?: { mode: "filter" | "boost"; bonus?: number };
+}
+
 export interface Policy {
   id: string;
   name: string;
@@ -28,7 +38,7 @@ export interface Policy {
     allowed_scorers: { kind: "human" | "program" | "llm_judge"; identity: string; config?: Record<string, unknown> }[];
     source_blind: boolean;
   };
-  composite_rule: { method: "weighted_sum" | "weighted_mean"; tie_breaks: string[] };
+  composite_rule: CompositeRule;
   created_by: string;
   created_at: string;
   supersedes_version: number | null;

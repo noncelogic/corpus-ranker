@@ -5,34 +5,72 @@
   "version": 2,
   "dimensions": [
     {
-      "name": "Relevance",
+      "name": "Focus fit",
       "scale": {
         "kind": "integer",
         "min": 1,
         "max": 5
       },
+      "weight": 5,
       "definition": {
-        "1": "Not relevant.",
-        "3": "Somewhat relevant.",
-        "5": "Directly on Joe's current work."
+        "1": "No bearing on Joe's agenda (agent harnesses, context and memory management, agent evaluation and safety, tool use, and training or reinforcement learning for agents). General ML, vision, theory, or an unrelated domain.",
+        "2": "Mentions agents, language models, or one agenda topic only in passing. The contribution is about something else.",
+        "3": "One agenda topic appears, but it is not the paper's main claim, or the treatment is a survey mention without a method.",
+        "4": "The main claim is a method or result on one agenda topic, stated in the title or the first claim of the abstract.",
+        "5": "Rare. The primary contribution is a method or result Joe would use directly, and it advances at least two agenda topics together. A single keyword is not a 5."
       },
-      "weight": 1,
-      "judge_instructions": "Score Relevance from the abstract and full text."
+      "judge_instructions": "Score Focus fit only against Joe's paper agenda: agent harnesses, context and memory management, agent evaluation and safety, tool use, and training or reinforcement learning for agents. A 5 is rare and requires two of those topics as the paper's own contribution. Cite the title or abstract span that decided the level."
     },
     {
-      "name": "Technical Merit",
+      "name": "Rigor",
       "scale": {
         "kind": "integer",
         "min": 1,
         "max": 5
       },
+      "weight": 4,
       "definition": {
-        "1": "Not relevant.",
-        "3": "Somewhat relevant.",
-        "5": "Directly on Joe's current work."
+        "1": "No evaluation a reader can check: no experiment, baseline, ablation, or released artifact.",
+        "2": "A demo, anecdote, or single run. No baseline and no ablation.",
+        "3": "An evaluation exists, but baselines are missing or weak, ablations are absent, and code or data is not released.",
+        "4": "Reports a baseline and either an ablation or a controlled comparison. Code or data is released, or a concrete location is given.",
+        "5": "Rare. Strong baselines, ablations that isolate the claim, and released code and data a reader can rerun. A leaderboard number alone is not a 5."
       },
-      "weight": 1,
-      "judge_instructions": "Score Technical Merit from the abstract and full text."
+      "judge_instructions": "Score Rigor from the evaluation the paper actually reports. A 5 requires baselines, ablations, and released code or data together. Cite the span that shows each."
+    },
+    {
+      "name": "Novelty",
+      "scale": {
+        "kind": "integer",
+        "min": 1,
+        "max": 5
+      },
+      "weight": 3,
+      "definition": {
+        "1": "Restates a known result. No new mechanism, setting, or finding.",
+        "2": "A small variant or a routine combination. The delta is incremental.",
+        "3": "A genuine variant that changes a result, but the idea is a predictable next step, or a survey that organises known work.",
+        "4": "A new mechanism, task, or finding that is not a routine combination of known parts.",
+        "5": "Rare. A new problem framing or method that changes what can be built. Not a re-packaging and not a survey."
+      },
+      "judge_instructions": "Score Novelty by what is new in the claim, not by the prestige of the venue. A 5 is rare. Cite the sentence that states the new piece."
+    },
+    {
+      "name": "Source credibility",
+      "scale": {
+        "kind": "integer",
+        "min": 1,
+        "max": 5
+      },
+      "weight": 2,
+      "definition": {
+        "1": "Unvetted vendor marketing, an anonymous post, or a piece with no identifiable authors.",
+        "2": "A vendor whitepaper or blog with named authors and no review, or a preprint whose authors and lab are unclear.",
+        "3": "An identifiable preprint (for example arXiv) from a named group. Not peer-reviewed and not from a known research lab.",
+        "4": "Peer-reviewed (a conference or journal) or from a known research lab, but not both.",
+        "5": "Rare. Peer-reviewed and from a known research lab. Vendor marketing is never a 5."
+      },
+      "judge_instructions": "Score Source credibility from the venue and the authors. Known labs: DeepMind, OpenAI, Anthropic, Google Research, FAIR, Meta AI, Microsoft Research, Stanford, Berkeley, CMU, MIT, Princeton, Oxford, Cambridge. Peer-reviewed venues include NeurIPS, ICML, ICLR, ACL, EMNLP, NAACL, CVPR, AAAI, COLM, TMLR, and JMLR. A 5 needs both a known lab and a peer-reviewed venue. Cite the venue or author span."
     }
   ],
   "judge_config": {
@@ -45,7 +83,8 @@
         "kind": "llm_judge",
         "identity": "program:paper-judge",
         "config": {
-          "model": "claude-opus-5-5"
+          "model": "paper-judge-v2",
+          "rubric": "paper-rubric v2"
         }
       }
     ],
@@ -54,8 +93,17 @@
   "composite_rule": {
     "method": "weighted_sum",
     "tie_breaks": [
-      "Relevance"
-    ]
+      "Rigor",
+      "recency"
+    ],
+    "recency": {
+      "half_life_days": 180,
+      "basis": "published"
+    },
+    "subject": {
+      "mode": "boost",
+      "bonus": 8
+    }
   },
   "created_by": "joe",
   "created_at": "2026-11-08T08:00:00Z",

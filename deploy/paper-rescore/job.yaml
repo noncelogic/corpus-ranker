@@ -1,0 +1,97 @@
+# Re-score active papers under paper-rubric v2 (POST /v1/scores, policy version 2).
+# Not part of the Argo CD sync: this file is absent from deploy/kustomization.yaml.
+# Apply it by hand in namespace corpus-ranker. There is no Argo CD Application
+# for this Job. Copy the rendered manifest into estate-gitops
+# apps/corpus-ranker/ and apply that copy:
+#
+#   node deploy/opt-in-job.ts paper-rescore sha-<40-hex commit> > paper-rescore-job.yaml
+#   # commit paper-rescore-job.yaml under estate-gitops apps/corpus-ranker/
+#   kubectl apply -n corpus-ranker -f apps/corpus-ranker/paper-rescore-job.yaml
+#
+# The image below is untagged, as every Job in deploy/ is. publish.yml pushes
+# only ghcr.io/noncelogic/corpus-ranker:sha-<commit>. The opt-in renderer pins
+# that tag. Do not apply this file with the image left untagged.
+#
+# Dry-run first. Set RANKER_RESCORE_DRY_RUN to "true": the Job prints the
+# projected v2 distribution for a sample and writes nothing (no policy row,
+# no scores). Then set it back to "false" and apply again to publish v2, if
+# it is not already stored, and post scores.
+#
+# RANKER_RESCORE_SCORED_AT is the resume key. Keep it fixed until the run
+# finishes. A re-apply with the same value skips items that already have a
+# live program:paper-judge score at that time. Change it only to start a new
+# generation of scores. Delete the previous Job object before re-applying
+# (kubectl delete job ranker-paper-rescore -n corpus-ranker); the cursor
+# volume does not survive that, and the scored_at check is what resumes.
+#
+# v1 is not updated. After v2 is stored, top-n for policy name paper-rubric
+# ranks only v2 scores.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ranker-paper-rescore
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 7200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ranker-paper-rescore
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      imagePullSecrets:
+        - name: ranker-registry-pull
+      containers:
+        - name: rescore
+          image: ghcr.io/noncelogic/corpus-ranker
+          command: ["node", "dist/import/paper-rescore.js"]
+          env:
+            - name: RANKER_API_URL
+              value: http://ranker-api.corpus-ranker.svc.cluster.local:8080
+            - name: RANKER_CORPUS_ID
+              value: cr_corpus_papers
+            - name: RANKER_RESCORE_DRY_RUN
+              value: "false"
+            - name: RANKER_RESCORE_BATCH
+              value: "25"
+            - name: RANKER_RESCORE_SAMPLE
+              value: "40"
+            # Fixed for the life of this rescore. Not a secret.
+            - name: RANKER_RESCORE_SCORED_AT
+              value: "2026-12-13T00:00:00Z"
+            - name: RANKER_RESCORE_CURSOR
+              value: /var/rescore/cursor.json
+            - name: RANKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ranker-db-service
+                  key: uri
+            - name: RANKER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ranker-api-keys
+                  key: joe
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: cursor
+              mountPath: /var/rescore
+      volumes:
+        - name: cursor
+          emptyDir: {}

@@ -8,10 +8,18 @@ import { examplePolicy, fakeClock, scoreInput } from "./fixtures.ts";
 
 const contracts = loadContracts();
 
-// v2 of the rubric: Technical Merit now weighs triple.
+// A same-dimension v2 used only to prove replay: Technical Merit now weighs triple.
+// The published paper-rubric v2 example changes dimensions, so this experiment
+// is built from v1 rather than from that example.
 function rubricV2(): Policy {
-  const p = examplePolicy(2);
-  return { ...p, dimensions: p.dimensions.map((d) => (d.name === "Technical Merit" ? { ...d, weight: 3 } : d)) };
+  const p = examplePolicy(1);
+  return {
+    ...p,
+    version: 2,
+    supersedes_version: 1,
+    created_at: "2026-11-08T08:00:00Z",
+    dimensions: p.dimensions.map((d) => (d.name === "Technical Merit" ? { ...d, weight: 3 } : d)),
+  };
 }
 
 function seeded() {

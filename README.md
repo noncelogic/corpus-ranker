@@ -48,3 +48,25 @@ ports default to 5432 / 9000 / 9001 and can be overridden with
 `docker compose port <service> <port>`).
 `docker compose down -v` (or `npm run replica:down`) removes it and its data.
 Credentials in `docker-compose.yaml` are local throwaways, not estate secrets.
+
+## Paper rubric v2
+
+`paper-rubric` v1 (Relevance + Technical Merit) is unchanged. v2 is a new
+policy version: Focus fit, Rigor, Novelty, and Source credibility, with a
+query-time recency decay and a subject boost. `get_top_n` for the name
+`paper-rubric` uses the latest version, so once v2 is stored it ranks only
+v2 scores.
+
+The rescore Job is not in the Argo CD sync. Render it with a published image
+tag and apply the manifest by hand in namespace `corpus-ranker` (estate-gitops
+`apps/corpus-ranker/`, no Argo CD Application for this Job):
+
+```sh
+node deploy/opt-in-job.ts paper-rescore sha-<40-hex commit> > paper-rescore-job.yaml
+kubectl apply -n corpus-ranker -f paper-rescore-job.yaml
+```
+
+Set `RANKER_RESCORE_DRY_RUN` to `true` first. That prints the projected v2
+distribution for a sample and writes nothing. The live run posts
+`POST /v1/scores` citing v2. Keep `RANKER_RESCORE_SCORED_AT` fixed to resume;
+items already scored at that time are skipped. See `deploy/paper-rescore/job.yaml`.

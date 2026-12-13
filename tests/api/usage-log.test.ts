@@ -26,6 +26,7 @@ const db: Db = {
 const store: ObjectStore = {
   put: async () => {},
   get: async () => null,
+  delete: async () => {},
   uri: (key) => `s3://unused/${key}`,
   ping: async () => {},
 };
@@ -108,6 +109,21 @@ test("the key-required route stays enforced and is still accounted", async (t: T
     [
       ["get_policy", null, 401],
       ["get_policy", PRINCIPAL, 404],
+    ],
+  );
+});
+
+test("retract and tombstone are accounted under their contract operation ids", async (t: TestContext) => {
+  records.length = 0;
+  const retract = await fetch(`${base}/v1/scores/cr_score_missing/retract`, { method: "POST", headers: authed, body: "{}" });
+  const forgotten = await fetch(`${base}/v1/tombstones`, { method: "POST", headers: authed, body: "{}" });
+  t.assert.equal(retract.status, 400);
+  t.assert.equal(forgotten.status, 400);
+  t.assert.deepEqual(
+    records.map((r) => [r.operation, r.principal, r.status]),
+    [
+      ["retract_score", PRINCIPAL, 400],
+      ["tombstone", PRINCIPAL, 400],
     ],
   );
 });

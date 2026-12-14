@@ -127,11 +127,12 @@ test("export then restore into a fresh database reproduces the corpus", { timeou
   assert.equal(manifest.bundle_version, BUNDLE_VERSION);
   assert.equal(manifest.exported_at, "2026-11-10T00:00:00.000Z");
   assert.equal(manifest.schema_version, listMigrations().at(-1)!.version);
-  // The seeded funding corpus and its policy (migration 0002) and the skills
-  // and gtm-explainers corpora and their policies (migration 0004) ride along.
+  // The seeded funding corpus and its policies (funding-fit v1 from migration
+  // 0002 and v2 from migration 0005) and the skills and gtm-explainers corpora
+  // and their policies (migration 0004) ride along.
   assert.deepEqual(manifest.counts, {
     corpora: 4, originals: 3, items: 2, classifications: 1, edges: 3,
-    policies: 5, scores: 3, views: 1, tombstones: 1,
+    policies: 6, scores: 3, views: 1, tombstones: 1,
   });
   assert.deepEqual(readdirSync(bundleDir).sort(), [...Object.keys(manifest.files), "manifest.json"].sort());
   for (const [file, meta] of Object.entries(manifest.files)) {
@@ -178,7 +179,7 @@ test("export then restore into a fresh database reproduces the corpus", { timeou
   assert.deepEqual(readJsonl(bundleDir, "corpora.jsonl").map((c) => c.id).sort(), [FUNDING_CORPUS_ID, "cr_corpus_gtm", "cr_corpus_papers01", "cr_corpus_skills"].sort());
   assert.deepEqual(
     readJsonl(bundleDir, "policies.jsonl").map((p) => `${p.id} v${p.version} sv=${p.supersedes_version}`).sort(),
-    [`${FUNDING_FIT_ID} v1 sv=null`, "cr_pol_gtm v1 sv=null", "cr_pol_paper v1 sv=null", "cr_pol_paper v2 sv=1", "cr_pol_skills v1 sv=null"].sort(),
+    [`${FUNDING_FIT_ID} v1 sv=null`, `${FUNDING_FIT_ID} v2 sv=1`, "cr_pol_gtm v1 sv=null", "cr_pol_paper v1 sv=null", "cr_pol_paper v2 sv=1", "cr_pol_skills v1 sv=null"].sort(),
   );
   assert.deepEqual(readJsonl(bundleDir, "edges.jsonl")[1]!.to_id, { system: "loop-closer", id: "lc_loop_42" });
   const [view] = readJsonl(bundleDir, "views.jsonl");

@@ -11,8 +11,10 @@ import {
   FUNDING_FIT_DIMENSIONS,
   FUNDING_FIT_ID,
   FUNDING_FIT_NAME,
+  FUNDING_FIT_V2_DIMENSIONS,
   FUNDING_ITEM_TYPES,
   fundingFitV1,
+  fundingFitV2,
 } from "../../src/funding/funding-fit.ts";
 import { CorpusStore, type Item } from "../../src/import/jsonl-importer.ts";
 import { composite, RankerKernel, type DimensionScore, type Policy } from "../../src/kernel/index.ts";
@@ -65,7 +67,7 @@ test("the funding-fit v1 policy scores a program on Fit, Timing, Deadline and Va
          'dimensions', dimensions, 'judge_config', judge_config, 'composite_rule', composite_rule,
          'created_by', created_by, 'created_at', to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
          'supersedes_version', supersedes_version)
-       from policies where id = '${FUNDING_FIT_ID}'`),
+       from policies where id = '${FUNDING_FIT_ID}' and version = 1`),
   ) as Policy;
   const policy = fundingFitV1();
   assert.deepEqual(row, policy);
@@ -151,4 +153,53 @@ test("a funding item ranks under funding-fit v1 in a ranked view", () => {
     ],
   );
   assert.deepEqual(view.entries.map((e) => store.item(e.item_id)!.item_type), ["investor", "program", "program"]);
+});
+
+test("migration 0005 seeds funding-fit v2 exactly as the code defines it, superseding v1", { timeout: 600_000 }, async (t) => {
+  const db = await freshDatabase(t);
+  const q = db.psql;
+
+  // v1 is untouched: its row still matches fundingFitV1().
+  const v1 = JSON.parse(
+    q(`select json_build_object('id', id, 'name', name, 'corpus_id', corpus_id, 'version', version,
+         'dimensions', dimensions, 'judge_config', judge_config, 'composite_rule', composite_rule,
+         'created_by', created_by, 'created_at', to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+         'supersedes_version', supersedes_version)
+       from policies where id = '${FUNDING_FIT_ID}' and version = 1`),
+  ) as Policy;
+  assert.deepEqual(v1, fundingFitV1());
+
+  // v2 is seeded, supersedes v1, and matches fundingFitV2() exactly.
+  const v2 = JSON.parse(
+    q(`select json_build_object('id', id, 'name', name, 'corpus_id', corpus_id, 'version', version,
+         'dimensions', dimensions, 'judge_config', judge_config, 'composite_rule', composite_rule,
+         'created_by', created_by, 'created_at', to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+         'supersedes_version', supersedes_version)
+       from policies where id = '${FUNDING_FIT_ID}' and version = 2`),
+  ) as Policy;
+  assert.deepEqual(v2, fundingFitV2());
+  assert.deepEqual(contracts.registry.validate(v2, schemaUri("policy.schema.json")), []);
+  assert.equal(v2.name, FUNDING_FIT_NAME);
+  assert.equal(v2.version, 2);
+  assert.equal(v2.supersedes_version, 1);
+  assert.deepEqual(v2.dimensions.map((d) => d.name), [...FUNDING_FIT_V2_DIMENSIONS]);
+  // The eligibility gate is weight 0 (does not distort the composite) and its scale is 0..1.
+  const gate = v2.dimensions.find((d) => d.name === "Eligibility gate")!;
+  assert.equal(gate.weight, 0);
+  assert.deepEqual(gate.scale, { kind: "integer", min: 0, max: 1 });
+  // The deterministic program scorer is in v2's allowed scorers.
+  assert.ok(v2.judge_config.allowed_scorers.some((s) => s.kind === "program" && s.identity === "program:funding-fit-v2"));
+
+  // v2 composite ignores the weight-0 gate: a gated program and an identical
+  // ungated program with the same other dimensions share a composite.
+  const dims = (gateVal: number): DimensionScore[] => [
+    { dimension: "Eligibility gate", value: gateVal, reason: "g", evidence: [] },
+    { dimension: "Value offered", value: 4, reason: "v", evidence: [] },
+    { dimension: "Fit", value: 5, reason: "f", evidence: [] },
+    { dimension: "Deadline urgency", value: 4, reason: "d", evidence: [] },
+    { dimension: "Application effort", value: 5, reason: "e", evidence: [] },
+    { dimension: "Terms risk", value: 0, reason: "t", evidence: [] },
+  ];
+  assert.equal(composite(v2, dims(1)), 27);
+  assert.equal(composite(v2, dims(0)), 27, "the weight-0 gate does not change the composite");
 });

@@ -103,7 +103,7 @@
       "post": {
         "operationId": "ingest_paper",
         "summary": "Create or update paper Items, idempotent on arXiv id. Stores an Original recorded by the authenticated principal. Unscored unless a score payload is accepted.",
-        "description": "Accepts up to 100 papers. Each paper is applied in order, in its own transaction. The Item id is the JSONL importer's id for that corpus and normalised arXiv id (version suffix stripped), so a paper already imported is updated rather than duplicated. An existing Item is also matched on identity_keys.arxiv_id, or on identity_keys.url when that url does not belong to a different arXiv id. Rows with identity key publication_version are not matched. recorded_by on the Original is the API key's principal, not a request field. Omitted canonical fields are left as stored; the Original is this submission. Without score the Item is unscored and does not appear in get_top_n. With score, the payload is checked by the same rules as the score operation (the cited policy version must belong to this corpus and must allow the scorer). Empty dimension evidence is filled with the stored Original. An identical score is one Score event. A rejected paper writes nothing, including when its score is rejected. HTTP 200 means the batch was processed; read each result's outcome.",
+        "description": "Accepts up to 100 papers. Each paper is applied in order, in its own transaction. The Item id is the JSONL importer's id for that corpus and normalised arXiv id (version suffix stripped), so a paper already imported is updated rather than duplicated. An existing Item is also matched on identity_keys.arxiv_id, or on identity_keys.url when that url does not belong to a different arXiv id. Rows with identity key publication_version are not matched unless the submission declares a `publication` transition (version vN, journal_ref, supersedes==the arXiv id), which instead creates or matches the SEPARATE publication_version Item and never the preprint. recorded_by on the Original is the API key's principal, not a request field. Omitted canonical fields are left as stored; the Original is this submission. Without score the Item is unscored and does not appear in get_top_n. With score, the payload is checked by the same rules as the score operation (the cited policy version must belong to this corpus and must allow the scorer). Empty dimension evidence is filled with the stored Original. An identical score is one Score event. A rejected paper writes nothing, including when its score is rejected. HTTP 200 means the batch was processed; read each result's outcome.",
         "parameters": [
           {
             "name": "corpus_id",
@@ -1789,6 +1789,17 @@
                 "enum": ["url", "feed", "inbox", "upload", "api"]
               },
               "source": { "$ref": "schemas/v1/common.schema.json#/$defs/non_empty_string" }
+            }
+          },
+          "publication": {
+            "type": "object",
+            "description": "Opt-in publication transition: this submission is the published version of its arXiv preprint and becomes a SEPARATE publication_version Item (the same id the JSONL importer derives). Omitted, the submission is an ordinary preprint intake and any publication_version row is left alone. version is the arXiv version (vN) and journal_ref the citation; supersedes must equal the arxiv_id of this submission.",
+            "required": ["version", "journal_ref", "supersedes"],
+            "additionalProperties": false,
+            "properties": {
+              "version": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
+              "journal_ref": { "type": "string", "minLength": 1 },
+              "supersedes": { "type": "string", "minLength": 1 }
             }
           },
           "score": { "$ref": "#/components/schemas/IngestPaperScore" }

@@ -85,18 +85,33 @@ function maxUsd(text: string): number | null {
   return max;
 }
 
-/** Parse the first explicit calendar date in `text` to epoch ms, or null. Accepts ISO and "Dec 20, 2026". */
-function parseDeadlineDate(text: string): { ms: number; shown: string } | null {
+const MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
+
+/**
+ * Parse the first explicit calendar date in `text` to epoch ms, or null.
+ * Accepts ISO (2026-12-20), "Dec 20, 2026", and a bare "Dec 20" / "December
+ * 20" — for the bare form the year is inferred from `now` as the nearest
+ * occurrence (this year unless that is already well past, then next year), so a
+ * common tracker deadline like "December 20" scores its urgency correctly.
+ */
+function parseDeadlineDate(text: string, now: number): { ms: number; shown: string } | null {
   const iso = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(text);
   if (iso) {
     const t = Date.parse(`${iso[1]}-${iso[2]}-${iso[3]}T23:59:59Z`);
     if (!Number.isNaN(t)) return { ms: t, shown: iso[0] };
   }
-  const months = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
-  const md = new RegExp(`\\b(${months})[a-z]*\\.?\\s+(\\d{1,2})(?:,)?\\s+(20\\d{2})`, "i").exec(text);
+  const md = new RegExp(`\\b(${MONTHS})[a-z]*\\.?\\s+(\\d{1,2})(?:,)?\\s+(20\\d{2})`, "i").exec(text);
   if (md) {
     const t = Date.parse(`${md[1]} ${md[2]}, ${md[3]} 23:59:59 UTC`);
     if (!Number.isNaN(t)) return { ms: t, shown: md[0] };
+  }
+  const bare = new RegExp(`\\b(${MONTHS})[a-z]*\\.?\\s+(\\d{1,2})\\b`, "i").exec(text);
+  if (bare) {
+    const year = new Date(now).getUTCFullYear();
+    let t = Date.parse(`${bare[1]} ${bare[2]}, ${year} 23:59:59 UTC`);
+    // If this year's occurrence is already well past (> ~60 days), it is next year's.
+    if (!Number.isNaN(t) && t < now - 60 * DAY) t = Date.parse(`${bare[1]} ${bare[2]}, ${year + 1} 23:59:59 UTC`);
+    if (!Number.isNaN(t)) return { ms: t, shown: bare[0] };
   }
   return null;
 }
@@ -174,7 +189,7 @@ export function scoreProgram(rec: FundingProgramRecord, evidence: EvidenceRef[],
   // --- Deadline urgency ---
   let urgency: number;
   let urgencyWhy: string;
-  const dated = parseDeadlineDate(deadline);
+  const dated = parseDeadlineDate(deadline, now);
   if (dated) {
     const days = Math.round((dated.ms - now) / DAY);
     if (days < 0) { urgency = 1; urgencyWhy = `Deadline ${dated.shown} has passed (${-days}d ago).`; }

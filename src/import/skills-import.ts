@@ -125,6 +125,15 @@ export function prepare(
   registry: SchemaRegistry,
   now: number,
   provenance: IngestProvenance = { recordedBy: importer, sourceKind: "upload", source: file },
+  // The item-identity derivation. Both default to the skills/explainers shape
+  // (item id = shortId("cr_item_", corpus, identity_key); identity_keys =
+  // {key}). The funding corpus overrides them so API-ingested programs match
+  // the existing tracker-importer scheme (id over ["program", url], identity
+  // keys {url}) and therefore dedupe onto the direct-import rows rather than
+  // creating parallel items. Defaults are behavior-preserving for every
+  // existing caller.
+  itemIdParts: (corpusId: string, identityKey: string) => string[] = (c, k) => [c, k],
+  identityKeys: (identityKey: string) => Record<string, string> = (k) => ({ key: k }),
 ): { prepared: Prepared[]; counts: ImportCounts; errors: { file: string; line: number; message: string }[] } {
   const counts = emptyCounts();
   const errors: { file: string; line: number; message: string }[] = [];
@@ -169,7 +178,7 @@ export function prepare(
     };
     counts.originalsCreated++;
 
-    const itemId = shortId("cr_item_", corpusId, read.identity_key);
+    const itemId = shortId("cr_item_", ...itemIdParts(corpusId, read.identity_key));
     const existing = itemById.get(itemId);
     if (existing) {
       // A duplicate record for an item already seen: record its distinct bytes
@@ -187,7 +196,7 @@ export function prepare(
       summary: null,
       canonical_fields: read.canonical,
       original_ids: [originalId],
-      identity_keys: { key: read.identity_key },
+      identity_keys: identityKeys(read.identity_key),
       status: "active",
       created_at: new Date(now).toISOString(),
       updated_at: new Date(now).toISOString(),

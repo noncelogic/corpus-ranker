@@ -449,6 +449,113 @@
         }
       }
     },
+    "/v1/corpora/{corpus_id}/programs": {
+      "post": {
+        "operationId": "ingest_program",
+        "summary": "Ingest funding program records into the funding corpus (cr_corpus_funding), idempotent on content hash and program identity.",
+        "description": "The recurring API-only funding tracker ingestion. Each record becomes a content-addressed Original (hash of its canonical JSON, so a retry writes nothing), an Item deduplicated on its program URL identity (matching the existing tracker-importer scheme, so re-ingesting scores the imported programs rather than duplicating them), and one append-only Score under funding-fit v2 from the deterministic server-side scorer (program:funding-fit-v2) with a hard eligibility gate evaluated first. recorded_by on the Original is the API key's principal, never a request field. corpus_id in the path must be cr_corpus_funding. Placeholder, header and non-URL rows are reported in the response rejected list, not dropped. The response is machine-readable counts and per-record rejections, never record contents.",
+        "parameters": [
+          {
+            "name": "corpus_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestProgramsRequest"
+              },
+              "examples": {
+                "one_program": {
+                  "summary": "One funding program record.",
+                  "value": {
+                    "programs": [
+                      {
+                        "program": "Example AI Startup Grant",
+                        "apply_link": "https://example.org/apply",
+                        "offers": "$25,000 equity-free grant plus mentorship",
+                        "eligibility": "Early-stage AI startups; solo founders welcome",
+                        "needs_shipped": "No",
+                        "deadline": "2026-12-20",
+                        "status": "Candidate - from daily funding desk",
+                        "next_action": "2-minute application form",
+                        "last_updated": "2026-12-14",
+                        "notes": "Verified on official site",
+                        "observed_at": "2026-12-14T00:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The batch was processed. Read the counts and rejected list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestProgramsResponse"
+                },
+                "examples": {
+                  "created": {
+                    "value": {
+                      "corpus_id": "cr_corpus_funding",
+                      "policy_id": "cr_pol_funding",
+                      "policy_version": 2,
+                      "principal": "juno",
+                      "records": 2,
+                      "accepted": 2,
+                      "duplicates": 0,
+                      "rejected": [],
+                      "items_created": 2,
+                      "originals_created": 2,
+                      "scores_created": 2
+                    }
+                  },
+                  "with_rejection": {
+                    "value": {
+                      "corpus_id": "cr_corpus_funding",
+                      "policy_id": "cr_pol_funding",
+                      "policy_version": 2,
+                      "principal": "juno",
+                      "records": 2,
+                      "accepted": 1,
+                      "duplicates": 0,
+                      "rejected": [
+                        {
+                          "record_index": 1,
+                          "message": "program has no valid http(s) apply link"
+                        }
+                      ],
+                      "items_created": 1,
+                      "originals_created": 1,
+                      "scores_created": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
+    },
     "/v1/corpora/{corpus_id}": {
       "get": {
         "operationId": "get_corpus_status",
@@ -2045,6 +2152,166 @@
       "IngestSkillsResponse": {
         "type": "object",
         "description": "Machine-readable outcome of one skills/explainers ingestion batch. All *_created counts are zero on an idempotent retry.",
+        "required": [
+          "corpus_id",
+          "policy_id",
+          "policy_version",
+          "principal",
+          "records",
+          "accepted",
+          "duplicates",
+          "rejected",
+          "items_created",
+          "originals_created",
+          "scores_created"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "corpus_id": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+          },
+          "policy_id": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/policy_id"
+          },
+          "policy_version": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/policy_version"
+          },
+          "principal": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/agent_identity"
+          },
+          "records": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duplicates": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "record_index",
+                "message"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "record_index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "items_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "originals_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scores_created": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ProgramRecord": {
+        "type": "object",
+        "description": "One funding program record from the funding tracker export. Only the listed fields are interpreted by the funding-fit v2 scorer and gate; any other fields are retained as part of the content-addressed Original (evidence). Field-level validity (program name, a valid http(s) apply_link, observed_at) is enforced per record at ingestion and reported in the response rejected list, so one malformed row (a placeholder, header or non-URL row) does not reject the batch.",
+        "additionalProperties": true,
+        "properties": {
+          "program": {
+            "type": "string"
+          },
+          "apply_link": {
+            "type": "string",
+            "description": "The program's apply/landing URL; its normalized form is the program identity."
+          },
+          "offers": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "eligibility": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needs_shipped": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deadline": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tracker Status (system of record for status; not re-stored as a second status authority)."
+          },
+          "next_action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_updated": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed_at": {
+            "type": "string"
+          }
+        }
+      },
+      "IngestProgramsRequest": {
+        "type": "object",
+        "required": [
+          "programs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "programs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/ProgramRecord"
+            }
+          }
+        }
+      },
+      "IngestProgramsResponse": {
+        "type": "object",
+        "description": "Machine-readable outcome of one funding-programs ingestion batch. All *_created counts are zero on an idempotent retry.",
         "required": [
           "corpus_id",
           "policy_id",

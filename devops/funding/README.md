@@ -20,12 +20,16 @@ direct-DB tracker importer (`src/import/funding-import.ts` +
     closed), reads the API key from `RANKER_API_KEY` (never printed), and POSTs
     the programs to `POST /v1/corpora/cr_corpus_funding/programs` as the key's
     principal, reading `get_corpus_status` before and after.
-  - **apply-ready read** (`--apply-ready N --export <tracker-export.json>`):
+  - **apply-ready read** (`--apply-ready N --export <tracker-export.json>` [`--order urgency`]):
     reads `get_top_n` for `funding-fit` (v2) and joins it to the tracker export
     — the system of record for Status — by the deterministic program item id,
     dropping (a) programs whose `Eligibility gate` dimension is `0` (gated) and
     (b) programs whose tracker Status is closed/submitted/skipped/etc. Returns
-    the top N apply-ready programs by composite, machine-readable.
+    the top N apply-ready programs, machine-readable. Default order is composite
+    (overall value/fit — for packet order); `--order urgency` orders by
+    `Deadline urgency` first (nearest deadline wins, composite breaks ties) —
+    the daily **apply-today** pick, so a program closing imminently is not buried
+    under high-value rolling-intake funds.
 
 ## Model
 

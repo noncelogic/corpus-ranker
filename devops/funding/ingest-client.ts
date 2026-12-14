@@ -134,7 +134,7 @@ function statusClosed(status: string): boolean {
  * Status, dropping gated programs and closed/decided statuses. `exportPath` is
  * the same Sheet export the bundle was built from (the Status system of record).
  */
-export async function runApplyReady(n: number, exportPath: string): Promise<unknown> {
+export async function runApplyReady(n: number, exportPath: string, order: "composite" | "urgency" = "composite"): Promise<unknown> {
   const cfg = config();
   const exportJson = JSON.parse(readFileSync(exportPath, "utf8")) as { values: string[][] };
   const header = exportJson.values[0]!;
@@ -166,8 +166,14 @@ export async function runApplyReady(n: number, exportPath: string): Promise<unkn
       dimension_values: e.dimension_values,
     });
   }
-  // top-n is already ranked by composite; keep that order, cap at n.
-  return { funding_corpus: FUNDING_CORPUS, policy: FUNDING_FIT_NAME, considered: (top.entries as any[]).length, apply_ready: applyReady.slice(0, n), apply_ready_total: applyReady.length };
+  // top-n is already ranked by composite. For the daily apply-TODAY pick, order
+  // by Deadline urgency first (nearest deadline wins), breaking ties by
+  // composite — so a program closing imminently is not buried under high-value
+  // rolling-intake funds. The default keeps composite order (packet-quality).
+  if (order === "urgency") {
+    applyReady.sort((a: any, b: any) => (b.dimension_values?.["Deadline urgency"] ?? 0) - (a.dimension_values?.["Deadline urgency"] ?? 0) || b.composite - a.composite);
+  }
+  return { funding_corpus: FUNDING_CORPUS, policy: FUNDING_FIT_NAME, order, considered: (top.entries as any[]).length, apply_ready: applyReady.slice(0, n), apply_ready_total: applyReady.length };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -177,7 +183,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const n = Number(args[args.indexOf("--apply-ready") + 1] ?? "3");
       const exportIdx = args.indexOf("--export");
       if (exportIdx < 0) throw new IngestError("--apply-ready requires --export <tracker-export.json> (the Status system of record)");
-      return runApplyReady(Number.isFinite(n) ? n : 3, args[exportIdx + 1]!);
+      const orderIdx = args.indexOf("--order");
+      const order = orderIdx >= 0 && args[orderIdx + 1] === "urgency" ? "urgency" : "composite";
+      return runApplyReady(Number.isFinite(n) ? n : 3, args[exportIdx + 1]!, order);
     }
     const dryRun = args.includes("--dry-run");
     const dir = args.find((a) => !a.startsWith("--"));

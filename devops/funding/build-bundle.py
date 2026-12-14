@@ -38,13 +38,11 @@ COLUMNS = {
 }
 
 
-def parse_observed(last_updated, default_iso):
-    """Parse a tracker 'Last updated' cell to an ISO instant, else the bundle default."""
-    s = (last_updated or "").strip()
-    m = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", s)
-    if m:
-        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}T00:00:00Z"
-    return default_iso
+# observed_at is the SCORING-RUN instant (not the tracker's 'Last updated',
+# which is preserved as its own field). Funding scores are computed at run time —
+# deadline urgency depends on "now" — so each daily run appends a fresh score and
+# the apply-today ranking re-sorts as deadlines approach, mirroring the skills
+# flywheel. (The tracker row's own last_updated still rides along in the record.)
 
 
 def build(export_path, out_dir, observed_default):
@@ -80,7 +78,7 @@ def build(export_path, out_dir, observed_default):
             "next_action": cell(row, "next_action"),
             "last_updated": cell(row, "last_updated"),
             "notes": cell(row, "notes"),
-            "observed_at": parse_observed(cell(row, "last_updated"), observed_default),
+            "observed_at": observed_default,
         }
         records.append(rec)
         emitted += 1

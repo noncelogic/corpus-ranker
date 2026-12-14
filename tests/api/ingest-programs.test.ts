@@ -195,6 +195,15 @@ test("the hard eligibility gate fires on untakeable programs (Kreeaa, Antler) an
   assert.match(gateScore.reason, /full time on startup/);
 });
 
+test("a bare 'Month Day' deadline (no year) scores deadline urgency from the inferred nearest date", async () => {
+  const res = await ingest({ programs: [program({ apply_link: "https://bare-deadline.example/apply", program: "Bare Deadline", deadline: "December 20 (official page)" })] });
+  assert.equal(res.body.accepted, 1);
+  const top = await topN();
+  const hit = (top.body.entries as any[]).find((e) => e.item_id === itemIdOf("https://bare-deadline.example/apply"));
+  // NOW is 2026-12-14; "December 20" → 2026-12-20 (~6 days) → urgency 4 (within ~10 days).
+  assert.equal(hit.dimension_values["Deadline urgency"], 4);
+});
+
 test("deterministic scores are stable: the same record scores identically on a second batch", async () => {
   const a = await ingest({ programs: [program({ apply_link: "https://stable.example/apply", program: "Stable" })] });
   const b = await ingest({ programs: [program({ apply_link: "https://stable.example/apply", program: "Stable" })] });

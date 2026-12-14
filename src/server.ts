@@ -7,7 +7,9 @@ import { createServer as createHttpServer, type IncomingMessage, type Server } f
 import { fileURLToPath } from "node:url";
 import { authenticate } from "./api/auth.ts";
 import { capture, type ApiResponse } from "./api/capture.ts";
+import { corpusStatus } from "./api/corpus-status.ts";
 import { ingestPapers } from "./api/ingest.ts";
+import { ingestExplainers, ingestSkills } from "./api/ingest-skills.ts";
 import { explainItem } from "./api/item-explain.ts";
 import { getPolicy } from "./api/policy-read.ts";
 import { DEFAULT_READINESS_TIMEOUT_MS, readiness } from "./api/readiness.ts";
@@ -62,6 +64,9 @@ export interface ServerDeps {
 
 const ORIGINALS = /^\/v1\/corpora\/([^/?#]+)\/originals$/;
 const PAPERS = /^\/v1\/corpora\/([^/?#]+)\/papers$/;
+const SKILLS = /^\/v1\/corpora\/([^/?#]+)\/skills$/;
+const EXPLAINERS = /^\/v1\/corpora\/([^/?#]+)\/explainers$/;
+const CORPUS = /^\/v1\/corpora\/([^/?#]+)$/;
 const POLICY_VERSION = /^\/v1\/policies\/([^/?#]+)\/versions\/([^/?#]+)$/;
 const ITEM_EXPLAIN = /^\/v1\/items\/([^/?#]+)\/explain$/;
 const RETRACT = /^\/v1\/scores\/([^/?#]+)\/retract$/;
@@ -76,6 +81,9 @@ function operationOf(method: string, path: string): string | null {
   if (method === "GET" && (path === "/healthz" || path === "/readyz")) return null;
   if (method === "POST" && ORIGINALS.test(path)) return "capture";
   if (method === "POST" && PAPERS.test(path)) return "ingest_paper";
+  if (method === "POST" && SKILLS.test(path)) return "ingest_skills";
+  if (method === "POST" && EXPLAINERS.test(path)) return "ingest_explainers";
+  if (method === "GET" && CORPUS.test(path)) return "get_corpus_status";
   if (method === "GET" && POLICY_VERSION.test(path)) return "get_policy";
   if (method === "GET" && ITEM_EXPLAIN.test(path)) return "explain_score";
   if (method === "POST" && path === "/v1/scores") return "score";
@@ -146,6 +154,38 @@ export function createServer(config: RankerConfig & Partial<Pick<ServiceConfig, 
       }
       if (principal === undefined) throw new Error("ingest_paper requires an authenticated principal");
       return ingestPapers(corpusId, await readBody(req), principal, { db, now, store });
+    }
+    const skills = SKILLS.exec(path);
+    if (skills && req.method === "POST") {
+      let corpusId: string;
+      try {
+        corpusId = decodeURIComponent(skills[1]!);
+      } catch {
+        return { status: 400, body: { error: "invalid_corpus_id", message: "corpus_id is not valid percent-encoding" } };
+      }
+      if (principal === undefined) throw new Error("ingest_skills requires an authenticated principal");
+      return ingestSkills(corpusId, await readBody(req), principal, { db, now, store });
+    }
+    const explainers = EXPLAINERS.exec(path);
+    if (explainers && req.method === "POST") {
+      let corpusId: string;
+      try {
+        corpusId = decodeURIComponent(explainers[1]!);
+      } catch {
+        return { status: 400, body: { error: "invalid_corpus_id", message: "corpus_id is not valid percent-encoding" } };
+      }
+      if (principal === undefined) throw new Error("ingest_explainers requires an authenticated principal");
+      return ingestExplainers(corpusId, await readBody(req), principal, { db, now, store });
+    }
+    const corpus = CORPUS.exec(path);
+    if (corpus && req.method === "GET") {
+      let corpusId: string;
+      try {
+        corpusId = decodeURIComponent(corpus[1]!);
+      } catch {
+        return { status: 400, body: { error: "invalid_corpus_id", message: "corpus_id is not valid percent-encoding" } };
+      }
+      return corpusStatus(corpusId, { db });
     }
     const policyVersion = POLICY_VERSION.exec(path);
     if (policyVersion && req.method === "GET") {

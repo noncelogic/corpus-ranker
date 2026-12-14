@@ -248,6 +248,258 @@
         }
       }
     },
+    "/v1/corpora/{corpus_id}/skills": {
+      "post": {
+        "operationId": "ingest_skills",
+        "summary": "Ingest skill-candidate records into the skills corpus (cr_corpus_skills), idempotent on content hash and identity key.",
+        "description": "The recurring API-only skills-flywheel ingestion. Each record becomes a content-addressed Original (hash of its canonical JSON, so a retry writes nothing), an Item deduplicated on identity_key, and one append-only Score under skills-fit from the deterministic intake scorer (program:skills-intake-v1). recorded_by on the Original is the API key's principal, never a request field. corpus_id in the path must be cr_corpus_skills. The response is machine-readable counts and per-record rejections, never record contents. HTTP 200 means the batch was processed; read items_created/scores_created and rejected.",
+        "parameters": [
+          {
+            "name": "corpus_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestSkillsRequest"
+              },
+              "examples": {
+                "one_skill": {
+                  "summary": "One tracker-repo skill record.",
+                  "value": {
+                    "skills": [
+                      {
+                        "record_kind": "tracker_repo",
+                        "identity_key": "https://github.com/example/agent-skills",
+                        "title": "example/agent-skills",
+                        "intake_source": "tracker_scan",
+                        "status": "seen",
+                        "domain": "agent-ops",
+                        "url": "https://github.com/example/agent-skills",
+                        "github": {
+                          "found": true,
+                          "stars": 1200,
+                          "forks": 40,
+                          "license": "MIT",
+                          "archived": false,
+                          "is_fork": false,
+                          "pushed_at": "2026-12-10T00:00:00Z"
+                        },
+                        "observed_at": "2026-12-14T00:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The batch was processed. Read the counts and rejected list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestSkillsResponse"
+                },
+                "examples": {
+                  "created": {
+                    "value": {
+                      "corpus_id": "cr_corpus_skills",
+                      "policy_id": "cr_pol_skills",
+                      "policy_version": 1,
+                      "principal": "juno",
+                      "records": 2,
+                      "accepted": 2,
+                      "duplicates": 0,
+                      "rejected": [],
+                      "items_created": 2,
+                      "originals_created": 2,
+                      "scores_created": 2
+                    }
+                  },
+                  "with_rejection": {
+                    "value": {
+                      "corpus_id": "cr_corpus_skills",
+                      "policy_id": "cr_pol_skills",
+                      "policy_version": 1,
+                      "principal": "juno",
+                      "records": 2,
+                      "accepted": 1,
+                      "duplicates": 0,
+                      "rejected": [
+                        {
+                          "record_index": 1,
+                          "message": "unknown record_kind \"product\""
+                        }
+                      ],
+                      "items_created": 1,
+                      "originals_created": 1,
+                      "scores_created": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
+    },
+    "/v1/corpora/{corpus_id}/explainers": {
+      "post": {
+        "operationId": "ingest_explainers",
+        "summary": "Ingest explainer records into the gtm-explainers corpus (cr_corpus_gtm), idempotent on content hash and identity key.",
+        "description": "Like ingest_skills but for GTM explainer records: one append-only Score under gtm-relevance from the deterministic intake scorer (program:gtm-intake-v1). Separated from ingest_skills by route and corpus; corpus_id in the path must be cr_corpus_gtm, so an explainer can never be written into the skills corpus. recorded_by is the API key's principal.",
+        "parameters": [
+          {
+            "name": "corpus_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestExplainersRequest"
+              },
+              "examples": {
+                "one_explainer": {
+                  "summary": "One explainer record.",
+                  "value": {
+                    "explainers": [
+                      {
+                        "identity_key": "explainer:example-decision-model",
+                        "title": "Example decision model",
+                        "source": "r/coolguides",
+                        "technique": "nine-question decision process",
+                        "observations": [
+                          {
+                            "date": "2026-12-13",
+                            "upvotes": "1.6K"
+                          }
+                        ],
+                        "excluded": false,
+                        "observed_at": "2026-12-13T00:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The batch was processed. Read the counts and rejected list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestSkillsResponse"
+                },
+                "examples": {
+                  "created": {
+                    "value": {
+                      "corpus_id": "cr_corpus_gtm",
+                      "policy_id": "cr_pol_gtm",
+                      "policy_version": 1,
+                      "principal": "juno",
+                      "records": 1,
+                      "accepted": 1,
+                      "duplicates": 0,
+                      "rejected": [],
+                      "items_created": 1,
+                      "originals_created": 1,
+                      "scores_created": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
+    },
+    "/v1/corpora/{corpus_id}": {
+      "get": {
+        "operationId": "get_corpus_status",
+        "summary": "Read one corpus's identity and aggregate counts (no record contents).",
+        "description": "Returns the corpus id, name and status plus item_count, active_item_count, original_count and score_event_count — enough to verify a daily ingestion through the API without any direct database read. Unknown corpus is not-found.",
+        "parameters": [
+          {
+            "name": "corpus_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The corpus's identity and counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorpusStatus"
+                },
+                "examples": {
+                  "skills": {
+                    "value": {
+                      "corpus_id": "cr_corpus_skills",
+                      "name": "skills",
+                      "status": "active",
+                      "item_count": 213,
+                      "active_item_count": 213,
+                      "original_count": 8208,
+                      "score_event_count": 8061
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
+    },
     "/v1/classifications": {
       "post": {
         "operationId": "classify_propose",
@@ -1616,6 +1868,286 @@
           "results": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/IngestPaperResult" }
+          }
+        }
+      },
+      "SkillRecord": {
+        "type": "object",
+        "description": "One normalised skill-candidate / tracker-repo / named-seen record from the skills-flywheel export bundle. Only the listed fields are interpreted by the intake scorer; any other fields are retained as part of the content-addressed Original (evidence). Field-level validity (record_kind value, required identity_key/title/observed_at) is enforced per record at ingestion and reported in the response rejected list, so one malformed record does not reject the batch.",
+        "additionalProperties": true,
+        "properties": {
+          "record_kind": {
+            "type": "string",
+            "description": "x_candidate | tracker_repo | named_seen"
+          },
+          "identity_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "intake_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "description": "candidate | seen"
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skill_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "x": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "github": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "curation": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "duplicate_of": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ExplainerRecord": {
+        "type": "object",
+        "description": "One normalised GTM explainer record from the skills-flywheel export bundle. Only the listed fields are interpreted by the gtm-relevance scorer; other fields are retained as evidence. Required identity_key/title/observations/observed_at are enforced per record at ingestion and reported in the response rejected list, so one malformed record does not reject the batch.",
+        "additionalProperties": true,
+        "properties": {
+          "identity_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "technique": {
+            "type": "string",
+            "minLength": 1
+          },
+          "observations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "upvotes"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "upvotes": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                }
+              }
+            }
+          },
+          "excluded": {
+            "type": "boolean"
+          },
+          "observed_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "IngestSkillsRequest": {
+        "type": "object",
+        "required": [
+          "skills"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "skills": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/SkillRecord"
+            }
+          }
+        }
+      },
+      "IngestExplainersRequest": {
+        "type": "object",
+        "required": [
+          "explainers"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "explainers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/ExplainerRecord"
+            }
+          }
+        }
+      },
+      "IngestSkillsResponse": {
+        "type": "object",
+        "description": "Machine-readable outcome of one skills/explainers ingestion batch. All *_created counts are zero on an idempotent retry.",
+        "required": [
+          "corpus_id",
+          "policy_id",
+          "policy_version",
+          "principal",
+          "records",
+          "accepted",
+          "duplicates",
+          "rejected",
+          "items_created",
+          "originals_created",
+          "scores_created"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "corpus_id": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+          },
+          "policy_id": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/policy_id"
+          },
+          "policy_version": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/policy_version"
+          },
+          "principal": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/agent_identity"
+          },
+          "records": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duplicates": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "record_index",
+                "message"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "record_index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "items_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "originals_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scores_created": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "CorpusStatus": {
+        "type": "object",
+        "description": "A corpus's identity and aggregate row counts, for daily verification without a direct database read.",
+        "required": [
+          "corpus_id",
+          "name",
+          "status",
+          "item_count",
+          "active_item_count",
+          "original_count",
+          "score_event_count"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "corpus_id": {
+            "$ref": "schemas/v1/common.schema.json#/$defs/corpus_id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_item_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "original_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "score_event_count": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

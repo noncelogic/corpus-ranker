@@ -97,6 +97,33 @@ test("paper ingest is accounted under ingest_paper and requires a key", async (t
   );
 });
 
+test("skills/explainer ingestion and corpus status are accounted under their operation ids and require a key", async (t: TestContext) => {
+  records.length = 0;
+  const skillsRefused = await fetch(`${base}/v1/corpora/cr_corpus_skills/skills`, { method: "POST", body: "{}" });
+  const skillsKeyed = await fetch(`${base}/v1/corpora/cr_corpus_skills/skills`, { method: "POST", headers: authed, body: "{}" });
+  const explRefused = await fetch(`${base}/v1/corpora/cr_corpus_gtm/explainers`, { method: "POST", body: "{}" });
+  const explKeyed = await fetch(`${base}/v1/corpora/cr_corpus_gtm/explainers`, { method: "POST", headers: authed, body: "{}" });
+  const statusRefused = await fetch(`${base}/v1/corpora/cr_corpus_skills`);
+  const statusKeyed = await fetch(`${base}/v1/corpora/cr_corpus_skills`, { headers: authed });
+  t.assert.equal(skillsRefused.status, 401);
+  t.assert.equal(skillsKeyed.status, 400, "a valid key reaches contract validation");
+  t.assert.equal(explRefused.status, 401);
+  t.assert.equal(explKeyed.status, 400);
+  t.assert.equal(statusRefused.status, 401);
+  t.assert.equal(statusKeyed.status, 404, "a valid key reaches the handler (stub db has no corpus)");
+  t.assert.deepEqual(
+    records.map((r) => [r.operation, r.principal, r.status]),
+    [
+      ["ingest_skills", null, 401],
+      ["ingest_skills", PRINCIPAL, 400],
+      ["ingest_explainers", null, 401],
+      ["ingest_explainers", PRINCIPAL, 400],
+      ["get_corpus_status", null, 401],
+      ["get_corpus_status", PRINCIPAL, 404],
+    ],
+  );
+});
+
 test("the key-required route stays enforced and is still accounted", async (t: TestContext) => {
   records.length = 0;
   const refused = await fetch(`${base}/v1/policies/cr_pol_abc/versions/1`);

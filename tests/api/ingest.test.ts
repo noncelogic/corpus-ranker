@@ -332,3 +332,60 @@ test("a request without a key, a bad body, or an unknown corpus is refused befor
   assert.equal(missing.body.error, "corpus_not_found");
   assert.equal(db.psql("select count(*) from items"), before);
 });
+
+test("a publication transition creates a separate publication_version item, scored, and leaves the preprint alone", async () => {
+  const arxiv = "2611.90001";
+  const preId = shortId("cr_item_", CORPUS, arxiv);
+  const pre = await ingest({ papers: [paper({ arxiv_id: arxiv, title: "Preprint v", url: `https://arxiv.org/abs/${arxiv}`, doi: undefined, score: score() })] });
+  assert.equal(pre.body.results[0].outcome, "created");
+  assert.equal(pre.body.results[0].item_id, preId);
+
+  const pubId = shortId("cr_item_", CORPUS, arxiv, "publication", "v1");
+  const transition = { arxiv_id: arxiv, title: "Published version", url: undefined, doi: undefined, venue: "NeurIPS 2026",
+    publication: { version: "v1", journal_ref: "NeurIPS 2026", supersedes: arxiv }, score: score() } as const;
+  const trans = await ingest({ papers: [paper(transition)] });
+  assert.equal(trans.status, 200);
+  assert.deepEqual(contracts.registry.validate(trans.body, RESPONSE), []);
+  const t = trans.body.results[0];
+  assert.equal(t.outcome, "created");
+  assert.equal(t.item_id, pubId);
+  assert.notEqual(t.item_id, preId);
+  assert.equal(typeof t.score_event_id, "string");
+  assert.equal(db.psql(`select identity_keys->>'publication_version' from items where id = '${pubId}'`), "v1");
+  assert.equal(db.psql(`select identity_keys->>'url' from items where id = '${pubId}'`), `https://arxiv.org/abs/${arxiv}v1`);
+  assert.equal(
+    db.psql(`select (canonical_fields->>'journal_ref') || '|' || (canonical_fields->>'supersedes') || '|' || (canonical_fields->>'version') from items where id = '${pubId}'`),
+    `NeurIPS 2026|${arxiv}|v1`,
+  );
+  assert.equal(itemsFor(arxiv), "2", "the preprint and the publication version are two distinct items");
+  assert.equal(db.psql(`select title from items where id = '${preId}'`), "Preprint v", "the preprint row is untouched");
+
+  // Idempotent: the same transition again is unchanged and appends no second score.
+  const again = await ingest({ papers: [paper(transition)] });
+  assert.equal(again.body.results[0].outcome, "unchanged");
+  assert.equal(again.body.results[0].item_id, pubId);
+  assert.equal(again.body.results[0].score_event_id, t.score_event_id);
+  assert.equal(db.psql(`select count(*) from score_events where item_id = '${pubId}'`), "1");
+});
+
+test("an invalid publication transition writes nothing: bad version is refused, a bad journal_ref or supersedes is rejected per paper", async () => {
+  const before = db.psql("select count(*) from items");
+  // A version that fails the contract pattern is refused for the whole request.
+  const badVersion = await ingest({ papers: [paper({ arxiv_id: "2611.90002", title: "Bad", url: undefined, doi: undefined,
+    publication: { version: "1", journal_ref: "J", supersedes: "2611.90002" } })] });
+  assert.equal(badVersion.status, 400);
+  assert.deepEqual(contracts.registry.validate(badVersion.body, ERROR), []);
+
+  // A whitespace journal_ref or a supersedes that is not this arXiv id is a per-paper rejection.
+  for (const [name, pub] of [
+    ["blank journal_ref", { version: "v1", journal_ref: "   ", supersedes: "2611.90002" }],
+    ["supersedes mismatch", { version: "v1", journal_ref: "NeurIPS 2026", supersedes: "2611.99999" }],
+  ] as const) {
+    const res = await ingest({ papers: [paper({ arxiv_id: "2611.90002", title: "Bad", url: undefined, doi: undefined, publication: pub })] });
+    assert.equal(res.status, 200, name);
+    assert.equal(res.body.results[0].outcome, "rejected", name);
+    assert.equal(res.body.results[0].error.error, "invalid_publication", name);
+  }
+  assert.equal(itemsFor("2611.90002"), "0");
+  assert.equal(db.psql("select count(*) from items"), before);
+});

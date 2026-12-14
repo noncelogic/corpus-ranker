@@ -47,6 +47,13 @@ interface IngestPaper {
   url?: string;
   doi?: string;
   source: { source_kind: Provenance["source_kind"]; source: string };
+  /**
+   * Declares a publication transition: this submission is the published version of
+   * its arXiv preprint and becomes a separate publication_version Item (the same id
+   * the JSONL importer derives). Without it, the submission operates only on the
+   * preprint row and leaves any publication_version row alone.
+   */
+  publication?: { version: string; journal_ref: string; supersedes: string };
   score?: {
     policy_id: string;
     policy_version: number;
@@ -89,6 +96,7 @@ function contractErrors(value: unknown, uri: string): string[] {
 
 const INGEST_REQUEST = () => `${openapiUri()}#/components/schemas/IngestPapersRequest`;
 const AGENT = /^[a-z][a-z0-9._-]*(:[a-z0-9][a-z0-9._-]*)?$/;
+const PUB_VERSION = /^v[1-9][0-9]*$/;
 const ISO = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 const error = (status: number, code: string, message: string): ApiResponse => ({ status, body: { error: code, message } });
 
@@ -176,35 +184,60 @@ async function ingestOne(corpusId: string, paper: IngestPaper, principal: string
     return rejected(arxivId, principal, "invalid_url", "url must be an http or https URL");
   }
 
+  // A publication transition (the importer's trigger: published version of this
+  // arXiv id, with a vN version and a journal_ref) is a SEPARATE publication_version
+  // Item. Without `publication`, the submission is an ordinary preprint intake.
+  let transition: { version: string; journal_ref: string; supersedes: string } | null = null;
+  if (paper.publication) {
+    const p = paper.publication;
+    if (!PUB_VERSION.test(p.version) || p.journal_ref.trim() === "" || normalizeArxivId(p.supersedes) !== arxivId) {
+      return rejected(arxivId, principal, "invalid_publication", `publication must name arXiv ${arxivId} with a vN version and a journal_ref`);
+    }
+    transition = p;
+  }
+
   const now = deps.now();
   const nowIso = now.toISOString();
-  const deterministicId = shortId("cr_item_", corpusId, arxivId);
+  const deterministicId = transition
+    ? shortId("cr_item_", corpusId, arxivId, "publication", transition.version)
+    : shortId("cr_item_", corpusId, arxivId);
 
   return deps.db.transaction(async (tx) => {
     // One corpus-wide lock so two submissions that match the same Item by
     // arXiv id or url cannot both insert it.
     await tx.query("select pg_advisory_xact_lock(hashtext($1))", [corpusId]);
 
-    const [existing] = await tx.query<StoredItem>(
-      `select id, item_type, title, summary, canonical_fields, identity_keys, status,
-              to_char(created_at at time zone 'UTC', ${ISO}) as created_at
-         from items
-        where corpus_id = $1
-          and not jsonb_exists(identity_keys, 'publication_version')
-          and (
-            id = $2
-            or identity_keys->>'arxiv_id' = $3
-            or ($4::text is not null and identity_keys->>'url' = $4
-                and coalesce(identity_keys->>'arxiv_id', $3) = $3)
-          )
-        order by case when item_type = 'paper' and status = 'active' then 0
-                      when status = 'active' then 1
-                      else 2 end,
-                 case when identity_keys->>'arxiv_id' = $3 then 0 else 1 end,
-                 case when id = $2 then 0 else 1 end
-        limit 1`,
-      [corpusId, deterministicId, arxivId, paper.url ?? null],
-    );
+    // A transition matches only its own publication_version row (by id); a preprint
+    // intake matches preprint rows by id / arXiv id / url and never a publication row.
+    const [existing] = transition
+      ? await tx.query<StoredItem>(
+          `select id, item_type, title, summary, canonical_fields, identity_keys, status,
+                  to_char(created_at at time zone 'UTC', ${ISO}) as created_at
+             from items
+            where corpus_id = $1 and id = $2 and jsonb_exists(identity_keys, 'publication_version')
+            limit 1`,
+          [corpusId, deterministicId],
+        )
+      : await tx.query<StoredItem>(
+          `select id, item_type, title, summary, canonical_fields, identity_keys, status,
+                  to_char(created_at at time zone 'UTC', ${ISO}) as created_at
+             from items
+            where corpus_id = $1
+              and not jsonb_exists(identity_keys, 'publication_version')
+              and (
+                id = $2
+                or identity_keys->>'arxiv_id' = $3
+                or ($4::text is not null and identity_keys->>'url' = $4
+                    and coalesce(identity_keys->>'arxiv_id', $3) = $3)
+              )
+            order by case when item_type = 'paper' and status = 'active' then 0
+                          when status = 'active' then 1
+                          else 2 end,
+                     case when identity_keys->>'arxiv_id' = $3 then 0 else 1 end,
+                     case when id = $2 then 0 else 1 end
+            limit 1`,
+          [corpusId, deterministicId, arxivId, paper.url ?? null],
+        );
 
     if (existing && existing.identity_keys.arxiv_id !== undefined && existing.identity_keys.arxiv_id !== arxivId) {
       return rejected(arxivId, principal, "identity_conflict", `item ${existing.id} is not arXiv ${arxivId}`, existing.id);
@@ -217,9 +250,9 @@ async function ingestOne(corpusId: string, paper: IngestPaper, principal: string
     }
 
     const itemId = existing?.id ?? deterministicId;
-    const identity = buildIdentity(arxivId, paper, existing?.identity_keys ?? null);
-    const canonical = buildCanonical(arxivId, paper, existing?.canonical_fields ?? null, identity);
-    const record = submissionRecord(arxivId, title, paper, principal, canonical.venue as string, identity.url!);
+    const identity = buildIdentity(arxivId, paper, existing?.identity_keys ?? null, transition);
+    const canonical = buildCanonical(arxivId, paper, existing?.canonical_fields ?? null, identity, transition);
+    const record = submissionRecord(arxivId, title, paper, principal, canonical.venue as string, identity.url!, transition);
     const bytes = Buffer.from(JSON.stringify(record));
     const hash = sha256(bytes);
     const originalId = shortId("cr_orig_", corpusId, hash);
@@ -419,12 +452,20 @@ async function ingestOne(corpusId: string, paper: IngestPaper, principal: string
   });
 }
 
-function buildIdentity(arxivId: string, paper: IngestPaper, existing: Record<string, unknown> | null): Record<string, string> {
+type Transition = { version: string; journal_ref: string; supersedes: string };
+
+function buildIdentity(arxivId: string, paper: IngestPaper, existing: Record<string, unknown> | null, transition: Transition | null): Record<string, string> {
   const identity = existing ? stringKeys(existing) : {};
-  delete identity.publication_version;
+  if (!transition) delete identity.publication_version;
   identity.arxiv_id = arxivId;
-  if (paper.url !== undefined) identity.url = paper.url;
-  else if (identity.url === undefined) identity.url = `https://arxiv.org/abs/${arxivId}`;
+  if (transition) {
+    identity.publication_version = transition.version;
+    identity.url = paper.url ?? `https://arxiv.org/abs/${arxivId}${transition.version}`;
+  } else if (paper.url !== undefined) {
+    identity.url = paper.url;
+  } else if (identity.url === undefined) {
+    identity.url = `https://arxiv.org/abs/${arxivId}`;
+  }
   if (paper.doi !== undefined) identity.doi = paper.doi;
   return identity;
 }
@@ -434,6 +475,7 @@ function buildCanonical(
   paper: IngestPaper,
   existing: Record<string, unknown> | null,
   identity: Record<string, string>,
+  transition: Transition | null,
 ): Record<string, unknown> {
   const base = existing ? { ...existing } : {};
   const venue = paper.venue ?? (typeof base.venue === "string" && base.venue !== "" ? base.venue : "arXiv");
@@ -443,6 +485,11 @@ function buildCanonical(
   if (paper.published !== undefined) fields.published = paper.published;
   if (paper.categories !== undefined) fields.categories = paper.categories;
   if (paper.doi !== undefined) fields.doi = paper.doi;
+  if (transition) {
+    fields.journal_ref = transition.journal_ref;
+    fields.supersedes = transition.supersedes;
+    fields.version = transition.version;
+  }
   return fields;
 }
 
@@ -454,6 +501,7 @@ function submissionRecord(
   principal: string,
   venue: string,
   url: string,
+  transition: Transition | null,
 ): Record<string, unknown> {
   const rec: Record<string, unknown> = { arxiv_id: arxivId, title, venue, url };
   if (paper.authors !== undefined) rec.authors = paper.authors;
@@ -461,6 +509,9 @@ function submissionRecord(
   if (paper.published !== undefined) rec.published = paper.published;
   if (paper.categories !== undefined) rec.categories = paper.categories;
   if (paper.doi !== undefined) rec.doi = paper.doi;
+  if (transition) {
+    rec.publication = { version: transition.version, journal_ref: transition.journal_ref, supersedes: transition.supersedes };
+  }
   rec.source = { source_kind: paper.source.source_kind, source: paper.source.source };
   rec.submitted_by = principal;
   return rec;

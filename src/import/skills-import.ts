@@ -27,7 +27,7 @@ import { pgClient, type Db } from "../db/client.ts";
 import { checkScore, composite, KernelError, type DimensionScore, type Policy, type ScoreInput } from "../kernel/index.ts";
 import { s3ObjectStore, type ObjectStore } from "../storage/object-store.ts";
 import { verifyExport } from "./corpus-import-job.ts";
-import { isObject, sha256, shortId, splitLines, type Item, type Original } from "./jsonl-importer.ts";
+import { isObject, sha256, shortId, splitLines, type Item, type Original, type Provenance } from "./jsonl-importer.ts";
 import {
   GTM_CORPUS_ID,
   GTM_SCORER,
@@ -51,6 +51,32 @@ const importer = "agent:skills-import";
 export const skillsFitPolicy = skillsFitV1({ createdBy: "joe", createdAt });
 export const gtmRelevancePolicy = gtmRelevanceV1({ createdBy: "joe", createdAt });
 
+/**
+ * The provenance recorded on each Original a run writes: who recorded it (the
+ * API key's principal for the API path; the importer identity for the direct
+ * backfill path), the SPEC A2.2 source kind, and a source label. It is not part
+ * of the content hash (the record bytes are), so a retry re-records nothing.
+ */
+export interface IngestProvenance {
+  recordedBy: string;
+  sourceKind: Provenance["source_kind"];
+  source: string;
+}
+
+/** The corpus metadata both the direct importer and the API ingestion seed/verify. */
+export const SKILLS_GROUP = {
+  corpusId: SKILLS_CORPUS_ID,
+  name: "skills",
+  description: "Agent skills, playbooks and toolkits surfaced by the skills flywheel, ranked for NonceLogic use.",
+  taxonomyId: "cr_tax_skills1",
+} as const;
+export const GTM_GROUP = {
+  corpusId: GTM_CORPUS_ID,
+  name: "gtm-explainers",
+  description: "Explainer craft surfaced by the tracker scan, ranked by relevance to NonceLogic social GTM.",
+  taxonomyId: "cr_tax_gtm1",
+} as const;
+
 export interface ImportCounts {
   records: number;
   itemsCreated: number;
@@ -66,7 +92,7 @@ export interface SkillsImportResult {
   errors: { file: string; line: number; message: string }[];
 }
 
-interface Prepared {
+export interface Prepared {
   original: Original;
   item: Item;
   /** The item's canonical Score; null for a duplicate record that only adds its Original as evidence. */
@@ -87,7 +113,7 @@ function clampScoredAt(observedAt: string, now: number): string {
  * Score) triples, deduplicating items on their identity key within the file.
  * Returns the triples and the per-record counts/errors; writes nothing.
  */
-function prepare(
+export function prepare(
   file: string,
   bytes: Buffer,
   corpusId: string,
@@ -98,6 +124,7 @@ function prepare(
   readRecord: (rec: Record<string, unknown>) => { identity_key: string; title: string; canonical: Record<string, unknown>; observed_at: string } | string,
   registry: SchemaRegistry,
   now: number,
+  provenance: IngestProvenance = { recordedBy: importer, sourceKind: "upload", source: file },
 ): { prepared: Prepared[]; counts: ImportCounts; errors: { file: string; line: number; message: string }[] } {
   const counts = emptyCounts();
   const errors: { file: string; line: number; message: string }[] = [];
@@ -135,7 +162,7 @@ function prepare(
       media_type: "application/json",
       byte_size: line.byteLength,
       storage_uri: `staged:${captureHash}`,
-      source: { source_kind: "upload", source: file, recorded_by: importer, at: new Date(now).toISOString(), hash: captureHash },
+      source: { source_kind: provenance.sourceKind, source: provenance.source, recorded_by: provenance.recordedBy, at: new Date(now).toISOString(), hash: captureHash },
       raw_metadata: rec,
       tombstoned_at: null,
       tombstone_reason: null,
@@ -202,7 +229,7 @@ function prepare(
 }
 
 /** Read a skill-candidate record into item identity/title/canonical fields. */
-function readSkill(rec: Record<string, unknown>): ReturnType<Parameters<typeof prepare>[7]> {
+export function readSkill(rec: Record<string, unknown>): ReturnType<Parameters<typeof prepare>[7]> {
   const r = rec as unknown as SkillRecord;
   if (typeof r.identity_key !== "string" || typeof r.title !== "string") return "skill record missing identity_key or title";
   if (!["x_candidate", "tracker_repo", "named_seen"].includes(r.record_kind)) return `unknown record_kind ${JSON.stringify(r.record_kind)}`;
@@ -228,7 +255,7 @@ function readSkill(rec: Record<string, unknown>): ReturnType<Parameters<typeof p
 }
 
 /** Read an explainer record into item identity/title/canonical fields. */
-function readExplainer(rec: Record<string, unknown>): ReturnType<Parameters<typeof prepare>[7]> {
+export function readExplainer(rec: Record<string, unknown>): ReturnType<Parameters<typeof prepare>[7]> {
   const r = rec as unknown as ExplainerRecord;
   if (typeof r.identity_key !== "string" || typeof r.title !== "string") return "explainer record missing identity_key or title";
   if (!Array.isArray(r.observations)) return "explainer record missing observations";
@@ -247,41 +274,44 @@ function readExplainer(rec: Record<string, unknown>): ReturnType<Parameters<type
   };
 }
 
+/** One corpus and its prepared (Original, Item, Score) triples, ready to write. */
+export interface WriteGroup {
+  corpusId: string;
+  name: string;
+  description: string;
+  taxonomyId: string;
+  policy: Policy;
+  prepared: Prepared[];
+}
+
+/** The number of rows a write actually inserted (0 everywhere on an idempotent retry). */
+export interface WriteCounts {
+  originalsInserted: number;
+  itemsInserted: number;
+  scoresInserted: number;
+}
+
 /**
- * Import the bundle in `dir` into the ranker behind `db`/`store`. Idempotent:
- * every id is content-derived and every write is on-conflict-do-nothing.
+ * Write prepared triples into the ranker behind `db`/`store`, seeding/verifying
+ * each group's corpus and policy. Idempotent: every id is content-derived and
+ * every write is on-conflict-do-nothing, so a retry inserts nothing. Shared by
+ * the direct bundle importer and the authenticated API ingestion, so both take
+ * the same preparation, scoring and write path.
  */
-export async function importSkillsBundle(dir: string, db: Db, store: ObjectStore, now = Date.now()): Promise<SkillsImportResult> {
-  verifyExport(dir, BUNDLE_FILES);
-  const registry = loadContracts().registry;
-
-  const skills = prepare(
-    SKILLS_FILE, readFileSync(join(dir, SKILLS_FILE)), SKILLS_CORPUS_ID, skillsFitPolicy, SKILLS_SCORER.identity, "skill",
-    (rec, evidence, n) => scoreSkill(rec as SkillRecord, evidence, n), readSkill, registry, now,
-  );
-  const explainers = prepare(
-    EXPLAINERS_FILE, readFileSync(join(dir, EXPLAINERS_FILE)), GTM_CORPUS_ID, gtmRelevancePolicy, GTM_SCORER.identity, "explainer",
-    (rec, evidence, n) => scoreExplainer(rec as ExplainerRecord, evidence, n), readExplainer, registry, now,
-  );
-
-  const all = [...skills.prepared, ...explainers.prepared];
+export async function writeGroups(groups: WriteGroup[], db: Db, store: ObjectStore): Promise<WriteCounts> {
+  const all = groups.flatMap((g) => g.prepared);
   // Deduplicate originals by id before the object-store writes.
   const byOriginal = new Map(all.map((p) => [p.original.id, p]));
   for (const batch of chunk([...byOriginal.values()], 16)) {
     await Promise.all(batch.map((p) => store.put(p.original.content_hash, p.bytes, p.original.media_type)));
   }
 
-  const corpora: [string, string, string, string][] = [
-    [SKILLS_CORPUS_ID, "skills", "Agent skills, playbooks and toolkits surfaced by the skills flywheel, ranked for NonceLogic use.", "cr_tax_skills1"],
-    [GTM_CORPUS_ID, "gtm-explainers", "Explainer craft surfaced by the tracker scan, ranked by relevance to NonceLogic social GTM.", "cr_tax_gtm1"],
-  ];
-
+  const counts: WriteCounts = { originalsInserted: 0, itemsInserted: 0, scoresInserted: 0 };
   await db.transaction(async (tx) => {
     await tx.query("select pg_advisory_xact_lock(hashtext($1))", ["skills-flywheel-import"]);
-    for (const [id, name, description, tax] of corpora) {
-      await tx.query("insert into corpora (id,name,description,taxonomy_id,status) values ($1,$2,$3,$4,'active') on conflict (id) do nothing", [id, name, description, tax]);
-    }
-    for (const policy of [skillsFitPolicy, gtmRelevancePolicy]) {
+    for (const g of groups) {
+      await tx.query("insert into corpora (id,name,description,taxonomy_id,status) values ($1,$2,$3,$4,'active') on conflict (id) do nothing", [g.corpusId, g.name, g.description, g.taxonomyId]);
+      const policy = g.policy;
       await tx.query(`insert into policies (id,version,name,corpus_id,dimensions,judge_config,composite_rule,created_by,created_at)
         values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8,$9) on conflict (id,version) do nothing`, [
         policy.id, policy.version, policy.name, policy.corpus_id, JSON.stringify(policy.dimensions),
@@ -298,17 +328,19 @@ export async function importSkillsBundle(dir: string, db: Db, store: ObjectStore
     // Items and their Originals first (score_events reference items).
     const items = new Map([...byOriginal.values()].map((p) => [p.item.id, p.item]));
     for (const p of byOriginal.values()) {
-      await tx.query(`insert into originals (id,corpus_id,content_hash,media_type,byte_size,storage_uri,source,raw_metadata)
-        values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb) on conflict (id) do nothing`, [
+      const inserted = await tx.query<{ id: string }>(`insert into originals (id,corpus_id,content_hash,media_type,byte_size,storage_uri,source,raw_metadata)
+        values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb) on conflict (id) do nothing returning id`, [
         p.original.id, p.original.corpus_id, p.original.content_hash, p.original.media_type, p.original.byte_size,
         store.uri(p.original.content_hash), JSON.stringify(p.original.source), JSON.stringify(p.original.raw_metadata),
       ]);
+      counts.originalsInserted += inserted.length;
     }
     for (const item of items.values()) {
-      await tx.query(`insert into items (id,corpus_id,item_type,title,summary,canonical_fields,identity_keys)
-        values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) on conflict (id) do nothing`, [
+      const inserted = await tx.query<{ id: string }>(`insert into items (id,corpus_id,item_type,title,summary,canonical_fields,identity_keys)
+        values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) on conflict (id) do nothing returning id`, [
         item.id, item.corpus_id, item.item_type, item.title, item.summary, JSON.stringify(item.canonical_fields), JSON.stringify(item.identity_keys),
       ]);
+      counts.itemsInserted += inserted.length;
       for (const oid of item.original_ids) {
         await tx.query("insert into item_originals (item_id,original_id) values ($1,$2) on conflict do nothing", [item.id, oid]);
       }
@@ -316,17 +348,45 @@ export async function importSkillsBundle(dir: string, db: Db, store: ObjectStore
     // One canonical score per item (first record wins; later duplicate records
     // only add their Original to the item, as evidence).
     const scored = new Set<string>();
-    for (const p of [...skills.prepared, ...explainers.prepared]) {
+    for (const p of all) {
       if (p.score === null || scored.has(p.score.id)) continue;
       scored.add(p.score.id);
-      await tx.query(`insert into score_events
+      const inserted = await tx.query<{ id: string }>(`insert into score_events
         (id,item_id,policy_id,policy_version,dimension_scores,scorer,scored_at,source_blind,recorded_at)
-        values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::timestamptz,$8,clock_timestamp()) on conflict (id) do nothing`, [
+        values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::timestamptz,$8,clock_timestamp()) on conflict (id) do nothing returning id`, [
         p.score.id, p.score.item_id, p.score.policy_id, p.score.policy_version, JSON.stringify(p.score.dimension_scores),
         JSON.stringify(p.score.scorer), p.score.scored_at, p.score.source_blind,
       ]);
+      counts.scoresInserted += inserted.length;
     }
   });
+  return counts;
+}
+
+/**
+ * Import the bundle in `dir` into the ranker behind `db`/`store`. Idempotent:
+ * every id is content-derived and every write is on-conflict-do-nothing. This is
+ * the historical backfill / recovery path; the recurring daily path is the
+ * authenticated API ingestion (src/api/ingest-skills.ts), which shares the same
+ * preparation and `writeGroups` write core.
+ */
+export async function importSkillsBundle(dir: string, db: Db, store: ObjectStore, now = Date.now()): Promise<SkillsImportResult> {
+  verifyExport(dir, BUNDLE_FILES);
+  const registry = loadContracts().registry;
+
+  const skills = prepare(
+    SKILLS_FILE, readFileSync(join(dir, SKILLS_FILE)), SKILLS_CORPUS_ID, skillsFitPolicy, SKILLS_SCORER.identity, "skill",
+    (rec, evidence, n) => scoreSkill(rec as SkillRecord, evidence, n), readSkill, registry, now,
+  );
+  const explainers = prepare(
+    EXPLAINERS_FILE, readFileSync(join(dir, EXPLAINERS_FILE)), GTM_CORPUS_ID, gtmRelevancePolicy, GTM_SCORER.identity, "explainer",
+    (rec, evidence, n) => scoreExplainer(rec as ExplainerRecord, evidence, n), readExplainer, registry, now,
+  );
+
+  await writeGroups([
+    { ...SKILLS_GROUP, policy: skillsFitPolicy, prepared: skills.prepared },
+    { ...GTM_GROUP, policy: gtmRelevancePolicy, prepared: explainers.prepared },
+  ], db, store);
 
   return { skills: skills.counts, explainers: explainers.counts, errors: [...skills.errors, ...explainers.errors] };
 }

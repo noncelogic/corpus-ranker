@@ -97,41 +97,71 @@ Rules the export must honour (the importer trusts these):
 }
 ```
 
-A reference bundle builder (reads the flywheel intake stores, enriches repos,
-emits this shape) is kept with the task evidence; Juno's scheduler runs the
-equivalent on the agent VM.
+The durable bundle builder is **`devops/skills-flywheel/build-bundle.py`**: it
+reads the three intake files, enriches tracker repos from GitHub's primary API
+(recording `observed_at`), reuses the accumulated curation, dedupes, flags
+mirrors, and writes this shape plus `SHA256SUMS`. Never invents a missing signal.
 
-## Ingestion contract (Juno schedules; ranker receives)
+```sh
+python3 devops/skills-flywheel/build-bundle.py --intake <intake-dir> --out <bundle-dir> [--now <iso>]
+```
 
-The ingestion path is the established **staged export volume → in-cluster Job**
-channel, authenticated by cluster + credential custody. **No public endpoint.**
+## Ingestion contract (Juno schedules; ranker receives) — API-only
 
-1. Juno stages the verified bundle onto the read-only PVC `juno-skills-export`
-   (namespace `corpus-ranker`), the same pattern as `juno-papers-export`.
-2. An operator or Juno's scheduler applies the opt-in Job, rendered with the
-   published image tag (the Job names the image untagged; only `sha-<commit>`
-   is published):
+The recurring daily ingestion is **authenticated REST, as the `juno` principal**.
+There is **one** daily route: the Corpus Ranker API. No staged PVC, no import
+Job, no direct database or MinIO access, no `psql`. **No public endpoint** — the
+API is ClusterIP only; reach it in-cluster or over a port-forward.
+
+1. Build the checksummed bundle (above).
+2. Ingest it with the durable client **`devops/skills-flywheel/ingest-client.ts`**,
+   which verifies `SHA256SUMS` (fail closed), reads the key from the environment
+   (never printed), and calls the two ingestion operations as the key's
+   principal:
 
    ```sh
-   node deploy/opt-in-job.ts skills-import sha-<40-hex commit> \
-     | kubectl apply -n corpus-ranker -f -
+   RANKER_API_URL=http://127.0.0.1:18080 \
+   RANKER_API_KEY=<juno key, from kv/corpus-ranker/api-keys> \
+     node devops/skills-flywheel/ingest-client.ts <bundle-dir>
+   # --dry-run verifies the bundle and reads status, making no ingest call.
    ```
 
-   The Job `ranker-skills-import` (`deploy/skills-import/job.yaml`): an init
-   container runs `sha256sum -c SHA256SUMS` over the bundle; the importer
-   (`dist/import/skills-import.js`) then writes Items/Originals/Scores directly
-   as the ranker service role (DB url from Secret `ranker-db-service`, MinIO
-   service creds from `ranker-minio-service`) and uploads Originals to the
-   `ranker-originals` bucket. `backoffLimit: 0`; a failed run is inspected.
+   | operation | route | body | corpus |
+   |---|---|---|---|
+   | `ingest_skills` | `POST /v1/corpora/cr_corpus_skills/skills` | `{ "skills": [ SkillRecord, … ] }` | skills |
+   | `ingest_explainers` | `POST /v1/corpora/cr_corpus_gtm/explainers` | `{ "explainers": [ ExplainerRecord, … ] }` | gtm-explainers |
 
-   Dry-run (read-only, validates the bundle and reports counts, writes nothing):
-   `RANKER_IMPORT_DIR=/path node dist/import/skills-import.js --check`.
+   Each record becomes a content-addressed Original (hash of its canonical JSON),
+   an Item deduplicated on `identity_key`, and one append-only Score under the
+   corpus's policy from the deterministic intake scorer. `recorded_by` on every
+   Original is the **API key's principal**, never a request field. The record
+   type is bound to its route and corpus, so an explainer can never land in the
+   skills corpus. Each response is machine-readable counts
+   (`items_created`/`originals_created`/`scores_created`, `records`, `accepted`,
+   `duplicates`) and a per-record `rejected` list — never record contents, never
+   a key. A malformed record is reported there and skipped; the rest still land.
 
 3. **Idempotent**: every id is content-derived and every write is
-   on-conflict-do-nothing. Re-running the same bundle is a no-op; a grown
-   bundle adds only the new records. Cadence: match the 6-hourly tracker scan
-   (a daily or per-scan run is the expected shape; DEVOPS-2205/2206 own the
-   catalog/GTM refresh schedule downstream).
+   on-conflict-do-nothing. Re-running the same bundle is a no-op (all `*_created`
+   counts 0); a grown bundle adds only the new records. Cadence: match the
+   6-hourly tracker scan (a daily or per-scan run is the expected shape;
+   DEVOPS-2205/2206 own the catalog/GTM refresh schedule downstream).
+4. **Verify without psql** — `get_corpus_status`:
+
+   ```sh
+   curl -s -H "Authorization: Bearer $KEY" $RANKER_API_URL/v1/corpora/cr_corpus_skills
+   # → { corpus_id, name, status, item_count, active_item_count, original_count, score_event_count }
+   ```
+
+### Historical backfill / recovery only — the direct-DB importer
+
+`src/import/skills-import.ts` and the `ranker-skills-import` Job
+(`deploy/skills-import/job.yaml`, staged PVC `juno-skills-export`) write
+Items/Originals/Scores **directly as the service role**. They share the same
+preparation and write core (`writeGroups`) as the API, so they are equivalent,
+but they are **not** the recurring path: use them only for historical backfill
+or disaster recovery when the API is unavailable. The daily schedule uses the
+API client above.
 
 ## Ranked read contract (Juno / harness workers consume)
 
@@ -161,7 +191,8 @@ Response (`TopN`): `view_id`, `policy_id`, `policy_version`, `stale`, and
   Postgres; no second store.
 - Discovered skills are untrusted executable instructions — this path classifies
   and ranks metadata only; it installs/executes nothing.
-- The deployed service currently has no live home (its aks-obs-01 namespace was
-  decommissioned in the Azure exit); this contract is proven on the repo's local
-  replica (`docker compose` + `node dist/import/skills-import.js`) and lands when
-  the ranker is re-homed.
+- The service is live on GKE (`noncelogic-migration`, namespace `corpus-ranker`,
+  re-homed from the decommissioned Azure estate — CRANK-382). ClusterIP only, no
+  public endpoint. The API ingestion contract above is proven on the repo's local
+  replica (`docker compose` + `tests/api/ingest-skills.test.ts`) and on the
+  deployed service.
